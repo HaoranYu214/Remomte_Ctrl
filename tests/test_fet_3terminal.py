@@ -73,11 +73,12 @@ class FakeKxci:
 class FetCommandTests(unittest.TestCase):
     def acquire(self, fake, **settings):
         config = fet.validate_fet_sweep(**settings)
-        module = importlib.import_module("measurements.smu.3terminal.transfer")
+        module = importlib.import_module("measurements.smu.3terminal.fet_sweep")
         @contextmanager
         def session(*args):
             yield type("Session", (), {"query": staticmethod(fake)})()
         with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(module, "MODE", "transfer"), \
              mock.patch.object(module, "build_plan", return_value=[config]), \
              mock.patch.object(module, "SMUSession", side_effect=session), \
              mock.patch.object(module, "save_fet_checkpoint"), \
@@ -166,11 +167,12 @@ class FetCommandTests(unittest.TestCase):
         self.assertLess(second.index("*RST"), second.index("VC3, 0.0, 0.001"))
 
     def test_per_call_overrides_do_not_change_either_module_defaults(self):
-        modules = [importlib.import_module("measurements.smu.3terminal." + name)
-                   for name in ("output", "transfer")]
-        defaults = [dict(module.PARAMS) for module in modules]
-        for module in modules:
-            with mock.patch.object(module, "preview_fet_family") as preview:
+        module = importlib.import_module("measurements.smu.3terminal.fet_sweep")
+        modules = [module]
+        defaults = [dict(module.PARAMS)]
+        for mode in ("output", "transfer"):
+            with mock.patch.object(module, "MODE", mode), \
+                 mock.patch.object(module, "preview_fet_family") as preview:
                 module.run_test({"source_voltage": 0.2}, preview_only=True, show=False)
                 self.assertEqual(preview.call_args.args[0][0]["source_voltage"], 0.2)
                 module.run_test(preview_only=True, show=False)
@@ -231,7 +233,7 @@ class FetCommandTests(unittest.TestCase):
 
 class FetEntryTests(unittest.TestCase):
     def entry(self, name):
-        module = importlib.import_module("measurements.smu.3terminal." + name)
+        module = importlib.import_module("measurements.smu.3terminal.fet_sweep")
         module.MODE = name
         module.TURNING_POINTS = [0, 1] if name == "output" else [-1, 1, -1]
         module.FIXED_BIASES = [0, 0.5, 1] if name == "output" else [0.1]

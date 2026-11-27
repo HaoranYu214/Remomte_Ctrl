@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'src'), str(ROOT)]
 from keithley4200.pmu.pmu_tests import MAX_SEGMENTS_PER_SEQUENCE, _normalize_seg_arb_measurements
 from measurements.pmu.ftj import (
-    ftj_RV1, ftj_RV2, ftj_PWM, ftj_MRD, ftj_Identical_V1, ftj_Identical_V2,
+    ftj_RV, ftj_PWM, ftj_MRD, ftj_Identical_V1, ftj_Identical_V2,
     ftj_ISPP_V1, ftj_ISPP_V2, ftj_endurance,
 )
 from measurements.workflows import ftj_package1
 
-MODULES = (ftj_RV1, ftj_RV2, ftj_PWM, ftj_MRD, ftj_Identical_V1,
+MODULES = (ftj_RV, ftj_PWM, ftj_MRD, ftj_Identical_V1,
            ftj_Identical_V2, ftj_ISPP_V1, ftj_ISPP_V2)
 
 
@@ -43,9 +43,9 @@ class FtjWorkflowConfigTests(unittest.TestCase):
                 assert_configs_are_pmu_valid(self, waveform['seq_configs'])
                 self.assertEqual(module.params, before)
 
-    def test_rv2_rebuilds_offset_scan_read_level_and_channels(self):
-        module = reload(ftj_RV2)
-        configured = dict(module.params, base_v=0.25, offset_v=-1.5, vp=1.0,
+    def test_rv_from_peak_rebuilds_offset_scan_read_level_and_channels(self):
+        module = reload(ftj_RV)
+        configured = dict(module.params, base_v=0.25, offset_v=-1.5, vp=1.0, scan_path='from_peak',
                           write_level_step=0.5, read_v=-0.25, scan_cycles=2)
         waveform = module.build_waveform(parameters=configured, channels=(3, 4))
         self.assertEqual(waveform['scan_levels'], [1.0, 0.5, 0.0, -0.5, -1.0, -0.5, 0.0, 0.5, 1.0, 0.5, 0.0, -0.5, -1.0, -0.5, 0.0, 0.5, 1.0])
@@ -109,7 +109,7 @@ class FtjWorkflowConfigTests(unittest.TestCase):
             self.assertIsNone(parameters['file_stem'].default)
 
     def test_package_imports_maintained_modules_and_full_configs_are_valid(self):
-        self.assertEqual(ftj_package1.FTJ_TESTS['rv2']['module'], 'measurements.pmu.ftj.ftj_RV2')
+        self.assertEqual(ftj_package1.FTJ_TESTS['rv']['module'], 'measurements.pmu.ftj.ftj_RV')
         modules = ftj_package1.load_test_modules()
         for name, config in ftj_package1.FTJ_TESTS.items():
             module = modules[name]

@@ -25,7 +25,7 @@ from keithley4200.smu.session import SMUSession
 from keithley4200.smu.system_mode import initialize_system_mode, execute_and_wait, shutdown_system_mode, resolve_smu_timeout_s
 
 # 1. Instrument and wiring defaults: check when changing hardware or connections.
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 AVAILABLE_CHANNELS = (1, 2, 3, 4)  # All installed SMUs mapped in KCon.
 SMU_CONNECTIONS = {1: "rpm:PMU1-1", 2: "rpm:PMU1-2", 3: "direct", 4: "direct"}
 
@@ -49,12 +49,12 @@ LOG_START, LOG_STOP, LOG_COUNT = 0.01, 1.0, 21  # Nonzero endpoints of the same 
 PARAMS = {
     "ch1_current_compliance": 1e-3,  # A; current compliance for the VL voltage source.
     "ch2_voltage": 0.1,  # V; a constant bias needs no list.
-    "ch2_current_compliance": 1e-3,
-    "ch3_voltage": 0.0,
-    "ch3_current_compliance": 1e-3,
+    "ch2_current_compliance": 1e-3,  # CH2 compliance, A
+    "ch3_voltage": 0.0,  # CH3 voltage, V
+    "ch3_current_compliance": 1e-3,  # CH3 compliance, A
     "ch1_current_range": "auto",  # auto: keep reset defaults; a positive number sets the RG floor in A.
-    "ch2_current_range": "auto",
-    "ch3_current_range": "auto",
+    "ch2_current_range": "auto",  # CH2 current range: "auto" or a fixed value, A
+    "ch3_current_range": "auto",  # CH3 current range: "auto" or a fixed value, A
     "hold_time": 0.1,  # Hold before the first point, in seconds.
     "sweep_delay": 0.02,  # Wait after each output update, in seconds; this is not a fixed sampling period.
     "integration": "IT2",  # IT1 / IT2 / IT3 = 0.1 / 1 / 10 PLC。

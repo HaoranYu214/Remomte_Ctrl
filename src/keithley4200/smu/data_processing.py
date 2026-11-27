@@ -132,53 +132,6 @@ def retrieve_realtime_point(query, variable, index):
     return parse_kxci_reading(response)
 
 
-def retrieve_realtime_variables(
-    query,
-    variables,
-    *,
-    point_count,
-    timestamp_variable,
-    poll_interval_s=0.05,
-    timeout_s=300.0,
-):
-    """Retrieve a known number of points in real time using RD.
-
-    The timestamp is polled first, following the manual's Example 4. A nonzero
-    timestamp indicates that all requested values for that point are ready.
-    """
-    import time
-
-    rows = []
-    deadline = time.monotonic() + timeout_s
-    for index in range(1, int(point_count) + 1):
-        while True:
-            timestamp = retrieve_realtime_point(query, timestamp_variable, index)
-            if timestamp is not None:
-                break
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"SMU point {index}/{point_count} was not ready within "
-                    f"{timeout_s:g} s."
-                )
-            time.sleep(poll_interval_s)
-
-        row = {
-            timestamp_variable: timestamp[0],
-            f"{timestamp_variable}_Status": timestamp[1],
-        }
-        for variable in variables:
-            reading = retrieve_realtime_point(query, variable, index)
-            if reading is None:
-                raise RuntimeError(
-                    f"{variable} point {index} was unavailable after its "
-                    "timestamp became ready."
-                )
-            row[variable] = reading[0]
-            row[f"{variable}_Status"] = reading[1]
-        rows.append(row)
-    return pd.DataFrame(rows)
-
-
 def build_plot_data(
     raw_data,
     *,

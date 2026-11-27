@@ -17,7 +17,7 @@ for path in (SRC_ROOT, REPO_ROOT):
 MEASUREMENT_ROOT = REPO_ROOT / "measurements" / "pmu" / "programmed"
 
 from measurements.pmu.programmed import NLS_1C_switch as nls_switch
-from measurements.pmu.programmed import NLS_1C_switch_list as nls_list
+from measurements.pmu.programmed import NLS_1C_switch_map as nls_list
 from measurements.pmu.fe_cap import NLS_manually as nls_manual
 from keithley4200.pmu.timing import nls_padding_time
 
@@ -40,6 +40,15 @@ def assignment_literal(tree, name):
 
 
 class NlsSequenceTests(unittest.TestCase):
+    def setUp(self):
+        # Keep regression coverage for already saved legacy acquisitions.
+        legacy = {k: v for k, v in nls_switch.PARAMS.items()
+                  if k not in ("Protocol", "PresetDelay", "ReadDelay")}
+        legacy.update(TotalDelay=.11, Vsquare=1)
+        patcher = mock.patch.object(nls_switch, "PARAMS", legacy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_entry_owns_the_exact_nls_waveform(self):
         params = nls_switch.PARAMS
         configs = nls_switch.make_nls_seq_configs(1, 2, params)
@@ -128,7 +137,7 @@ class NlsSequenceTests(unittest.TestCase):
             nls_list, "PMUSession"
         ) as session, mock.patch.object(nls_list, "prepare_output_dir") as output:
             with self.assertRaises(ValueError):
-                nls_list.run_sweep()
+                nls_list.run_map()
             session.assert_not_called()
             output.assert_not_called()
 
@@ -167,13 +176,13 @@ class NlsEntryWiringTests(unittest.TestCase):
         self.assertIn("PREVIEW_ONLY", source)
 
     def test_sweep_entry_exposes_options_and_preview(self):
-        path = MEASUREMENT_ROOT / "NLS_1C_switch_list.py"
+        path = MEASUREMENT_ROOT / "NLS_1C_switch_map.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
         options = assignment_literal(tree, "SEGARB_OPTIONS")
         self.assertTrue(REQUIRED_OPTIONS.issubset(options))
         self.assertIn("segarb_options=SEGARB_OPTIONS", source)
-        self.assertIn("def preview_sweep_waveform", source)
+        self.assertIn("def preview_map_waveform", source)
         self.assertIn("PREVIEW_ONLY", source)
 
 

@@ -65,7 +65,8 @@ class IVEnduranceTests(TestCase):
              mock.patch.object(segmented, 'retrieve_variables', return_value=pd.DataFrame({'V1':[0,1,0], 'I1':[0,1e-6,0], 'V2':[0,0,0], 'I2':[0,-1e-6,0]})), \
              mock.patch.object(segmented, 'save_workbook') as save, \
              mock.patch.object(segmented, 'save_current_density_plots', return_value=(Path(tmp)/'j.png', Path(tmp)/'log.png')):
-            result = segmented.run_test({'sweep_delay': .123}, turning_points=[0,1,0],
+            result = segmented.run_test({'sweep_delay': .123, 'sweep_current_compliance': 1e-4},
+                turning_points=[0,1,0],
                 segment_step=1, save_dir=tmp, inst='offline', device_area_cm2=1e-4, preview_only=False)
             commands = [call.args[0] for call in connection.return_value.__enter__.return_value.query.call_args_list]
             self.assertIn('VL1,1,0.0001,0,1,0', commands)

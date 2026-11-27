@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 from keithley4200.tools.dry_run import DryRunSession
 from keithley4200.measurement_parameters import merge_parameters
+import keithley4200.pmu.current_range as current_range
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
@@ -26,7 +27,8 @@ class MeasurementParametersTests(unittest.TestCase):
         self.persist = patcher.start()
         self.addCleanup(patcher.stop)
         from measurements.pmu.fe_cap import PV2, PUND_tri, PUND_Squr
-        from measurements.workflows import pv_and_pund, pv2_pund_map
+        from measurements.pmu.fe_cap import pv_and_pund
+        from measurements.workflows import pv2_pund_map
         dictionaries = [PV2.params, PUND_tri.params, PUND_Squr.params,
                         pv_and_pund.PV2_PARAMS, pv_and_pund.PUND_PARAMS,
                         pv2_pund_map.PV2_BASE_PARAMS, pv2_pund_map.PUND_BASE_PARAMS]
@@ -36,7 +38,7 @@ class MeasurementParametersTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_ftj_partial_overrides_and_nested_defaults_are_independent(self):
-        names = ('RV1', 'RV2', 'PWM', 'MRD', 'Identical_V1', 'Identical_V2', 'ISPP_V1', 'ISPP_V2')
+        names = ('RV', 'PWM', 'MRD', 'Identical_V1', 'Identical_V2', 'ISPP_V1', 'ISPP_V2')
         for name in names:
             module = importlib.import_module('measurements.pmu.ftj.ftj_' + name)
             original = deepcopy(module.params)
@@ -92,7 +94,8 @@ class MeasurementParametersTests(unittest.TestCase):
             original = deepcopy(module.params)
             override = {'Vp': 2.75, 'delay_time': 0.002, 'Irange1': 1e-4, 'Irange2': 1e-4}
             seen = []
-            original_execute = module.execute_segARB_test
+            # Execution and range search live in keithley4200.pmu.current_range and are intercepted there.
+            original_execute = current_range.execute_segARB_test
             def execute(query, channels, configs, **kwargs):
                 seen.append((channels, configs, kwargs))
                 return original_execute(query, channels, configs, **kwargs)
@@ -105,8 +108,8 @@ class MeasurementParametersTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
                 stack.enter_context(redirect_stdout(io.StringIO()))
                 stack.enter_context(mock.patch.object(module, 'PMUSession', DryRunSession))
-                stack.enter_context(mock.patch.object(module, 'execute_segARB_test', side_effect=execute))
-                stack.enter_context(mock.patch.object(module, 'acquire_with_auto_current_range', side_effect=adjust))
+                stack.enter_context(mock.patch.object(current_range, 'execute_segARB_test', side_effect=execute))
+                stack.enter_context(mock.patch.object(current_range, 'acquire_with_auto_current_range', side_effect=adjust))
                 stack.enter_context(mock.patch('matplotlib.figure.Figure.savefig'))
                 result = module.run_test(override, channels=(2, 1), save_dir=tmp, preview_only=False)
                 self.assertTrue(result['output_path'].exists())
@@ -160,7 +163,7 @@ class MeasurementParametersTests(unittest.TestCase):
             self.assertGreater(len(stages), 1)
 
     def test_workflow_preview_does_not_modify_imported_measurement(self):
-        from measurements.workflows.pv_and_pund import preview_pv_and_pund
+        from measurements.pmu.fe_cap.pv_and_pund import preview_pv_and_pund
         from measurements.pmu.fe_cap import PV2, PUND_tri
         before = deepcopy(PV2.params)
         with mock.patch.object(PV2, 'preview_waveform') as pv_preview, \
@@ -172,12 +175,13 @@ class MeasurementParametersTests(unittest.TestCase):
         self.persist.assert_not_called()
 
     def test_ftj_run_saves_the_effective_partial_override(self):
-        from measurements.pmu.ftj import ftj_RV2
-        original = deepcopy(ftj_RV2.params)
-        override = {'vp': 1.0, 'write_level_step': 1.0, 'offset_v': 0.0, 'write_dwell': 20e-6}
+        from measurements.pmu.ftj import ftj_RV
+        original = deepcopy(ftj_RV.params)
+        override = {'vp': 1.0, 'write_level_step': 1.0, 'offset_v': 0.0, 'write_dwell': 20e-6,
+                    'scan_cycles': 1, 'scan_path': 'from_peak'}
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
-            with mock.patch.object(ftj_RV2, 'PMUSession', DryRunSession):
-                result = ftj_RV2.run_test(override, save_dir=tmp, preview_only=False)
+            with mock.patch.object(ftj_RV, 'PMUSession', DryRunSession):
+                result = ftj_RV.run_test(override, save_dir=tmp, preview_only=False)
             with pd.ExcelFile(result['output_path']) as workbook:
                 parameters = pd.read_excel(workbook, 'Parameters')
                 trace = pd.read_excel(workbook, 'RV_ReadOnly')
@@ -185,7 +189,7 @@ class MeasurementParametersTests(unittest.TestCase):
             self.assertEqual(float(saved['write_dwell']), 20e-6)
             self.assertEqual(trace['CommandedWriteVoltage'].tolist(), [1, 0, -1, 0, 1])
             self.assertEqual(result['params']['vp'], 1.0)
-        self.assertEqual(ftj_RV2.params, original)
+        self.assertEqual(ftj_RV.params, original)
 
     def test_map_summary_uses_final_run_ranges_without_polluting_defaults(self):
         from measurements.workflows import pv2_pund_map
@@ -197,7 +201,7 @@ class MeasurementParametersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             stack.enter_context(redirect_stdout(io.StringIO()))
             stack.enter_context(mock.patch.object(PV2, 'PMUSession', DryRunSession))
-            stack.enter_context(mock.patch.object(PV2, 'acquire_with_auto_current_range', side_effect=adjust))
+            stack.enter_context(mock.patch.object(current_range, 'acquire_with_auto_current_range', side_effect=adjust))
             stack.enter_context(mock.patch('matplotlib.figure.Figure.savefig'))
             row = pv2_pund_map.run_one_test(PV2, 'PV2', original, tmp, 2.5, 1000, 0.001, 1, 1)
         self.assertEqual(row['status'], 'ok')

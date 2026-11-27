@@ -16,6 +16,8 @@ Experiment waveforms stay in [measurements/pmu](../../../measurements/pmu/README
 | [preview.py](preview.py) | Offline voltage/time plots, windows, SSR and numeric tables |
 | [plotting.py](plotting.py) | Measured plots and program/read current overlays |
 | [fet_three_terminal_common.py](fet_three_terminal_common.py) | Shared PMU FET execution support |
+| [volatile.py](volatile.py), [volatile_protocol.py](volatile_protocol.py), [volatile_results.py](volatile_results.py) | Shared binary-word encoding, execution and analysis for volatile memristors |
+| [voltage_calibration.py](voltage_calibration.py) | **Implemented and tested, not connected to any experiment yet.** Software substitute for LLEC, which is unavailable in Segment Arb: re-runs the waveform and adjusts drive gain/offset until measured V1−V2 matches the target. Kept on purpose; see [voltage_calibration.md](voltage_calibration.md) for the adapter contract before wiring it into PV/PUND |
 
 A typical run builds the local waveform, opens PMUSession, executes it, reads buffers, turns outputs off, then analyzes/saves. Current-range retries replay the full waveform; measurement range is not current compliance.
 
@@ -45,6 +47,8 @@ See the [manual parameter reference](../../../reference/manuals/PARAMETER_LIMITS
 | [preview.py](preview.py) | 离线电压/时间图、测量窗、SSR 和数值表 |
 | [plotting.py](plotting.py) | 实测图和写读电流叠图 |
 | [fet_three_terminal_common.py](fet_three_terminal_common.py) | PMU FET 公共执行支持 |
+| [volatile.py](volatile.py)、[volatile_protocol.py](volatile_protocol.py)、[volatile_results.py](volatile_results.py) | 易失性忆阻器共用的编码、执行、保存和分析 |
+| [voltage_calibration.py](voltage_calibration.py) | **已实现并有测试，尚未接入任何实验，有意保留。** Segment Arb 模式下仪器自带的 LLEC 不能用，这是软件替代：反复执行同一波形，调整下发电压的增益和偏移，直到实测 V1−V2 符合目标。注意每次校准都会给器件多打一遍波形。接入 PV/PUND 前先看 [voltage_calibration.md](voltage_calibration.md) 里的接入要求 |
 
 通常先在实验内生成波形，再打开 PMUSession、执行、读缓冲、关输出、分析和保存。量程重试会重放完整波形；测量量程不等于限流。
 

@@ -51,11 +51,13 @@ from keithley4200.pmu.pmu_tests import (
     validate_segment_arb_configs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.pmu.ftj_density import validate_area, with_current_density
+from keithley4200.pmu.identical_results import pulse_results, save_current_pulses
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\14-09-2026\04A1_2700_1200_300\L30_2\FTJ\Identical")
+SAVE_DIR = Path("data/ftj/ftj_Identical_V1")
 # Optional: choose a different output directory here.
 FILE_STEM = "Identical1"
 
@@ -68,27 +70,31 @@ SEGARB_OPTIONS = {
 }
 
 # PREVIEW_ONLY = True
-PREVIEW_ONLY = True
+PREVIEW_ONLY = False
 SAVE_WAVEFORM_PREVIEW = False
 
 params = {
+    "area_cm2": 3.14159 * (15e-4)**2,  # Area, cm²; circular electrode, radius 15 µm (diameter 30 µm).
+    # "area_cm2": (40e-4)**2,  # Area, cm²; square electrode, 40 µm side.
     # Voltage held before/after every write and read pulse.
     "base_v": 0.0,
-    "write_positive_v": 6,
-    "write_negative_v": -6,
-    "read_v": -1.5,
-    "write_positive_dwell": 5e-5,
-    "write_negative_dwell": 5e-5,
-    "read_dwell": 5e-5,
-    "write_positive_trf": 1e-6,
-    "write_negative_trf": 1e-6,
-    "read_trf": 1e-6,
-    "write_positive_idle": 1e-2,
-    "write_negative_idle": 1e-2,
-    "read_idle": 1e-2,
-    "positive_repeat_count": 100,
-    "negative_repeat_count": 100,
-    "sequence_cycle_count": 1,
+    "write_positive_v": 6,  # Positive write voltage, V
+    "write_negative_v": -6,  # Negative write voltage, V
+    "read_v": -2,  # Read voltage, V
+    "write_positive_dwell": 1e-4,  # Positive write plateau time, s
+    "write_negative_dwell": 1e-4,  # Negative write plateau time, s
+    "read_dwell": 1e-3,  # Read plateau time, s
+    "read_window_start_fraction": 0.6,  # Start of the sampling window as a fraction of read_dwell (excludes the rising edge).
+    "read_window_stop_fraction": 0.8,  # End of the sampling window; 0 <= start < stop <= 1; spot reads only.
+    "write_positive_trf": 1e-6,  # Positive write rise/fall time, s
+    "write_negative_trf": 1e-6,  # Negative write rise/fall time, s
+    "read_trf": 1e-6,  # Read rise/fall time, s
+    "write_positive_idle": 1e-3,  # 0 V wait after a positive write, s
+    "write_negative_idle": 1e-3,  # 0 V wait after a negative write, s
+    "read_idle": 1e-3,  # 0 V wait after the read pulse, s
+    "positive_repeat_count": 100,  # Positive write/read repeats
+    "negative_repeat_count": 100,  # Negative write/read repeats
+    "sequence_cycle_count": 1,  # Repeats of the whole positive/negative sequence
 }
 
 
@@ -179,6 +185,10 @@ def build_waveform(*, parameters=None, channels=None):
     write_positive_dwell = float(parameters["write_positive_dwell"])
     write_negative_dwell = float(parameters["write_negative_dwell"])
     read_dwell = float(parameters["read_dwell"])
+    read_window_start = float(parameters.get("read_window_start_fraction", 0.5))
+    read_window_stop = float(parameters.get("read_window_stop_fraction", 0.9))
+    if not 0 <= read_window_start < read_window_stop <= 1:
+        raise ValueError("Read window fractions must satisfy 0 <= start < stop <= 1")
     write_positive_trf = float(parameters["write_positive_trf"])
     write_negative_trf = float(parameters["write_negative_trf"])
     read_trf = float(parameters["read_trf"])
@@ -201,8 +211,8 @@ def build_waveform(*, parameters=None, channels=None):
         write_negative_trf,
         write_negative_idle,
     ]
-    meas_start_read = [0.0, read_dwell * 0.5, 0.0, 0.0]
-    meas_stop_read = [0.0, read_dwell * 0.9, 0.0, 0.0]
+    meas_start_read = [0.0, read_dwell * read_window_start, 0.0, 0.0]
+    meas_stop_read = [0.0, read_dwell * read_window_stop, 0.0, 0.0]
     ch1_start_v_write_positive = [base_v, write_positive_v, write_positive_v, base_v]
     ch1_stop_v_write_positive = [write_positive_v, write_positive_v, base_v, base_v]
     ch1_start_v_read = [base_v, read_v, read_v, base_v]
@@ -389,9 +399,12 @@ def run_test(
     preview_only=None,
     save_waveform_preview=None,
     segarb_options=None,
+    plot_channel=None,
+    show_plot=False,
 ):
     """Run the FTJ segARB sequence list and optionally save raw data."""
     parameters = merge_parameters(params, params_override)
+    validate_area(parameters)
     channels = tuple(channels) if channels is not None else (CH1, CH2)
     ch1, ch2 = channels
     current_ranges = dict(current_ranges) if current_ranges is not None else dict(zip(channels, (CURRENT_RANGES[CH1], CURRENT_RANGES[CH2])))
@@ -420,12 +433,17 @@ def run_test(
         df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
         power_off_outputs(query, (ch1, ch2))
 
+    df_ch1 = with_current_density(df_ch1, parameters)
+    df_ch2 = with_current_density(df_ch2, parameters)
+
     if df_ch1 is None and df_ch2 is None:
         raise ValueError("No data returned from the FTJ segARB run.")
 
     waveform_df = build_waveform_trace_table(channels=channels, parameters=parameters, waveform=waveform)
     output_path = None
     preview_path = None
+    plot_path = None
+    pulse_df = None
     if save_results:
         save_dir.mkdir(parents=True, exist_ok=True)
         output_stem = reserve_output_stem(
@@ -460,12 +478,23 @@ def run_test(
             preview_path = Path(f"{output_stem}_waveform.png")
             preview_waveform(preview_path, channels=channels, parameters=parameters, waveform=waveform)
 
+    # Raw data is already saved before checking correspondence or plotting.
+    pulse_df = pulse_results(parameters, (df_ch1, df_ch2), channels)
+    if save_results:
+        with pd.ExcelWriter(output_path, engine="openpyxl", mode="a") as writer:
+            pulse_df.to_excel(writer, sheet_name="PulseResults", index=False)
+        plot_path = save_current_pulses(
+            pulse_df, f"{output_stem}_current_density_pulses.png", parameters,
+            channel=ch2 if plot_channel is None else plot_channel, show=show_plot)
+
     result = {
         "df_ch1": df_ch1,
         "df_ch2": df_ch2,
         "waveform_df": waveform_df,
         "output_path": output_path,
         "preview_path": preview_path,
+        "pulse_df": pulse_df,
+        "plot_path": plot_path,
     }
     result.update(params=dict(parameters), accepted_current_ranges={})
     result["settings"] = {"inst": inst, "channels": channels, "segarb_options": segarb_options}

@@ -59,7 +59,7 @@ class PlotManager:
             output_stem = reserve_output_stem(self._output_dir, stem)
             path = Path(f"{output_stem}.{self.save_ext}")
             fig.savefig(path, dpi=self.save_dpi, bbox_inches="tight", pad_inches=0.05)
-            print(f"💾 已保存图像：{path}")
+            print(f"Figure saved: {path}")
             plt.close(fig)
         else:
             self._figs.append(fig)
@@ -140,7 +140,7 @@ def plot_time_series(df, channels=(1, 2), width_us=None, amp_v=None,
         return_fig: return the Figure when True
     """
     if df is None or df.empty:
-        print("⚠️ 无数据，跳过绘图")
+        print("No data, nothing plotted")
         return None
 
     # Detect available measurements.
@@ -153,7 +153,7 @@ def plot_time_series(df, channels=(1, 2), width_us=None, amp_v=None,
         data_types.append('resistance')
     
     if not data_types:
-        print("⚠️ 未找到可绘制的数据列")
+        print("No plottable data columns found")
         return None
 
     # Allocate one subplot per measurement type.
@@ -229,78 +229,6 @@ def plot_time_series(df, channels=(1, 2), width_us=None, amp_v=None,
     plt.tight_layout()
     if show: plt.show()
     return fig if return_fig else None
-
-
-def plot_iv_characteristics(df, channels=(1, 2), width_us=None, amp_v=None,
-                           current_linthresh=1e-12, show=False, return_fig=True):
-    """
-    Plot current versus voltage with a symmetric-log current axis.
-    """
-    if df is None or df.empty:
-        print("⚠️ 无数据，跳过I-V图")
-        return None
-
-    fig, ax = plt.subplots(1, 1, figsize=(10, 8))
-    
-    # Figure title
-    suffix = []
-    if width_us is not None: suffix.append(f"{width_us} µs")
-    if amp_v is not None:    suffix.append(f"{amp_v} V")
-    title = "I-V Characteristics" + (" - " + ", ".join(suffix) if suffix else "")
-    fig.suptitle(title, fontsize=14, fontweight='bold')
-
-    colors = {1: 'red', 2: 'blue'}
-    
-    for ch in channels:
-        v_col = f"Voltage {ch}"
-        i_col = f"Current {ch}"
-        
-        if v_col in df.columns and i_col in df.columns:
-            voltage = df[v_col].dropna()
-            current = df[i_col].dropna()
-            
-            if not voltage.empty and not current.empty:
-                ax.plot(voltage, current, 
-                       color=colors[ch], linewidth=2, marker='o', markersize=4,
-                       label=f'Channel {ch}', alpha=0.7)
-
-    ax.set_xlabel("Voltage (V)")
-    ax.set_ylabel("Current (A)")
-    
-    # Use a symmetric-log current axis to retain sign and zero.
-    all_currents = []
-    for ch in channels:
-        i_col = f"Current {ch}"
-        if i_col in df.columns:
-            all_currents.extend(df[i_col].dropna().tolist())
-    
-    if all_currents:
-        apply_symlog_with_ticks(ax, all_currents, linthresh=current_linthresh, unit="A")
-    
-    ax.grid(True, alpha=0.3)
-    ax.legend()
-    
-    plt.tight_layout()
-    if show: plt.show()
-    return fig if return_fig else None
-
-
-# Legacy names retained for existing callers; all render available data types.
-def plot_currents(df, width_us=None, amp_v=None, show=False, return_fig=True):
-    """Legacy entry for the combined time-series plot."""
-    return plot_time_series(df, channels=(1, 2), width_us=width_us, amp_v=amp_v, 
-                           show=show, return_fig=return_fig)
-
-def plot_voltages(df, width_us=None, amp_v=None, show=False, return_fig=True):
-    """Legacy entry for the combined time-series plot."""
-    return plot_time_series(df, channels=(1, 2), width_us=width_us, amp_v=amp_v, 
-                           show=show, return_fig=return_fig)
-
-def plot_resistances(df, width_us=None, amp_v=None, res_min=1.0, 
-                    resistance_scale='log', show=False, return_fig=True):
-    """Legacy time-series entry; res_min is unused, filter resistance before plotting."""
-    return plot_time_series(df, channels=(1, 2), width_us=width_us, amp_v=amp_v, 
-                           resistance_scale=resistance_scale, show=show, return_fig=return_fig)
 
 
 def save_ids_dual_axis_plot(

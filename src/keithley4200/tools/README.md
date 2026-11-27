@@ -10,7 +10,7 @@
 python src/keithley4200/tools/dry_run.py --no-save measurements/pmu/fe_cap/PV2.py
 ~~~
 
-After installation, python -m keithley4200.tools.dry_run is equivalent. Explicit relative script paths use the working directory; the default RV2 target needs the source checkout.
+After installation, python -m keithley4200.tools.dry_run is equivalent. Explicit relative script paths use the working directory; the default target (measurements/pmu/ftj/ftj_RV.py) needs the source checkout.
 
 SARB waveform segments produce 32 points, spot segments one, and unmeasured segments retain elapsed time. Averaged modes and acquisitions exceeding 65,536 synthetic points raise errors. Data exercises the normal parser, not device physics or real sample rates.
 
@@ -26,7 +26,7 @@ Preview helpers belong in [pmu/preview.py](../pmu/preview.py) and [smu/preview.p
 python src/keithley4200/tools/dry_run.py --no-save measurements/pmu/fe_cap/PV2.py
 ~~~
 
-安装后也可使用 python -m keithley4200.tools.dry_run。显式相对脚本路径以当前目录为准；默认 RV2 目标需要源码仓库。
+安装后也可使用 python -m keithley4200.tools.dry_run。显式相对脚本路径以当前目录为准；默认目标（measurements/pmu/ftj/ftj_RV.py）需要源码仓库。
 
 SARB 波形段生成 32 点，定点段生成一点，不采集段仍累计时间。平均模式或超过 65,536 模拟点会报错。模拟数据经过正常解析器，但不代表器件物理或真实采样率。
 

@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from keithley4200.pmu.data_processing import read_both_channels
+from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs
+
 
 # Experiment range subset for a 10 V RPM; other PMU/RPM configurations differ (KXCI 7-15).
 # Minimum: 100 nA here, versus 100 uA for a 40 V RPM. Measurement range is not current compliance.
@@ -192,3 +195,38 @@ def acquire_with_auto_current_range(
     raise RuntimeError(
         f"{test_name} current ranges did not stabilize after {max_attempts} attempts."
     )
+
+
+def acquire_two_channels_with_auto_range(query, seq_configs, *, channels, ranges,
+                                         segarb_options=None, test_name="Measurement"):
+    """Repeat the same segARB waveform and read both channels until Irange1 and Irange2 both fit.
+
+    Irange1/Irange2 (A) in ranges belong to channels[0]/channels[1].
+    Returns ((df_ch1, df_ch2), final ranges). The caller decides whether to write the ranges back to the script.
+    """
+    ch1, ch2 = channels
+
+    def acquire_once(current):
+        execute_segARB_test(
+            query, [ch1, ch2], seq_configs,
+            current_ranges={ch1: current["Irange1"], ch2: current["Irange2"]},
+            options=segarb_options,
+        )
+        df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
+        # Switch outputs off right after each read, before judging the range, so the device is not biased between attempts.
+        power_off_outputs(query, (ch1, ch2))
+        if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
+            raise ValueError(f"{test_name} returned empty channel data during range check.")
+        return df_ch1, df_ch2
+
+    frames, final_ranges, _assessments = acquire_with_auto_current_range(
+        acquire_once,
+        {"Irange1": ranges["Irange1"], "Irange2": ranges["Irange2"]},
+        {
+            "Irange1": lambda data: data[0][f"Current {ch1}"].to_numpy(),
+            "Irange2": lambda data: data[1][f"Current {ch2}"].to_numpy(),
+        },
+        labels={"Irange1": "I1", "Irange2": "I2"},
+        test_name=test_name,
+    )
+    return frames, final_ranges

@@ -8,7 +8,7 @@
 
 """One-file workflow for the standard FTJ characterization package.
 
-Sequence: RV2 -> PWM -> Identical V1 -> MRD. The maintained measurement
+Sequence: RV (from_peak path, formerly RV2) -> PWM -> Identical V1 -> MRD. The maintained measurement
 modules own waveform construction and data saving; this file exposes the full
 configuration, applies it, and controls execution order and preview behavior.
 """
@@ -42,10 +42,10 @@ STOP_ON_ERROR = True
 STAGE_SETTLE_TIME_S = 0.0
 
 BASE_SAVE_DIR = Path(
-    r"C:\Users\P317151\Documents\data\06-07-2026\03C6\L40um6\FTJ_package1"
+    "data/workflows/ftj_package1"
 )
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 
 COMMON_SEGARB_OPTIONS = {
@@ -57,20 +57,21 @@ COMMON_SEGARB_OPTIONS = {
 }
 
 # Disable or reorder stages by editing this list.
-RUN_ORDER = ["rv2", "pwm", "identical", "mrd"]
+RUN_ORDER = ["rv", "pwm", "identical", "mrd"]
 
 # Every ``params`` dictionary is complete. This prevents a workflow stage from
 # silently inheriting voltage or timing values left by an earlier invocation.
 FTJ_TESTS = {
-    "rv2": {
-        "display_name": "RV2",
-        "module": "measurements.pmu.ftj.ftj_RV2",
-        "save_dir": BASE_SAVE_DIR / "RV2",
+    "rv": {
+        "display_name": "RV",
+        "module": "measurements.pmu.ftj.ftj_RV",
+        "save_dir": BASE_SAVE_DIR / "RV",
         "current_ranges": {CH1: 1e-5, CH2: 1e-5},
         "params": {
             "base_v": 0.0,
             "offset_v": -2,
             "vp": 4,
+            "scan_path": "from_peak",  # +Vp -> -Vp -> +Vp
             "write_level_step": 0.2,
             "read_v": -1,
             "scan_cycles": 1,

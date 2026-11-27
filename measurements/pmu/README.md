@@ -13,6 +13,7 @@ Pulse definitions stay in these experiment files. Shared execution, parsing, pre
 | [fet](fet/README.md) | Coordinated Gate/Drain FeFET Segment Arb program/read |
 | [programmed](programmed/README.md) | FORC and NLS sweeps |
 | [pulse](pulse/README.md) | Standard Pulse trains and amplitude sweeps |
+| [volatile_memristor](volatile_memristor/README.md) | Systematic/mixed 4-bit words, relaxation; single or separate execution |
 
 Most entries use Segment Arb; pulse uses standard Pulse timing. PMU current ranges are measurement ranges, not SMU current compliance. Available ranges depend on RPM and source range; see the [parameter reference](../../reference/manuals/PARAMETER_LIMITS.md).
 
@@ -57,6 +58,7 @@ Measurements remain sequential. Calling a preview-capable entry does not make ev
 | [fet](fet/README.md) | Gate/Drain 协同的 FeFET Segment Arb 写读 |
 | [programmed](programmed/README.md) | FORC、NLS 扫描 |
 | [pulse](pulse/README.md) | 普通 Pulse 脉冲串与幅值扫描 |
+| [volatile_memristor](volatile_memristor/README.md) | 易失性忆阻器：逐编码、混合、弛豫；整组/分次执行 |
 
 大部分入口使用 Segment Arb；pulse 使用普通 Pulse 的时间定义。PMU 电流档是测量量程，不是 SMU 限流。可选档位取决于 RPM 和源电压档，见[参数速查](../../reference/manuals/PARAMETER_LIMITS.md)。
 

@@ -6,7 +6,7 @@ top-level test scripts:
 1. connect to the 4200A,
 2. apply the PMU string terminators,
 3. expose the `query` callable used by the existing test helpers,
-4. always switch outputs off before disconnecting.
+4. abort on interruption, confirm idle, and disable outputs before disconnecting.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ class PMUSession:
         return self.client.query
 
     def power_off(self) -> None:
-        """Turn off the configured channels if a connection is active."""
+        """Stop running tests and disable outputs; report shutdown failures."""
         if self.client is None or not self.channels:
             return
         power_off_outputs(self.client.query, self.channels)

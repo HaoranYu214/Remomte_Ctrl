@@ -9,8 +9,8 @@ Runnable examples live in [measurements/smu](../../../measurements/smu/README.md
 | Module | Purpose |
 |---|---|
 | [session.py](session.py) | Connection lifecycle |
-| [system_mode.py](system_mode.py) | Initialization, execution polling, abort handling and command support |
-| [user_mode.py](user_mode.py) | User Mode support for spot measurements |
+| [system_mode.py](system_mode.py) | System Mode init (`EM`/`BC`/`*RST`/`DE`+`CH`), `ME1` + `SP` polling, `ME4` abort on error, channel shutdown, timeout policy. Sweep setup commands are written in each experiment file. |
+| [user_mode.py](user_mode.py) | User Mode init (`US`), RPM restore, `TI` read. `DV`/`DI` source and shutdown commands are written in the experiment file. |
 | [routing.py](routing.py) | Direct/RPM routing and cleanup |
 | [common.py](common.py) | Shared SMU validation |
 | [points.py](points.py) | Linear, segmented, log and explicit voltage lists |
@@ -32,8 +32,8 @@ The Source/bias channel is a voltage source, default 0 V, with independent compl
 | 模块 | 职责 |
 |---|---|
 | [session.py](session.py) | 连接生命周期 |
-| [system_mode.py](system_mode.py) | 初始化、执行轮询、中止及命令支持 |
-| [user_mode.py](user_mode.py) | User Mode 单点测试支持 |
+| [system_mode.py](system_mode.py) | System Mode 初始化（`EM`/`BC`/`*RST`/`DE`+`CH`）、`ME1` 后 `SP` 轮询、出错时 `ME4` 中止、关通道、超时策略。扫描设置命令直接写在各实验文件里。 |
+| [user_mode.py](user_mode.py) | User Mode 初始化（`US`）、RPM 还原、`TI` 读数。`DV`/`DI` 加压和关断命令写在实验文件里。 |
 | [routing.py](routing.py) | 直连/RPM 路由与清理 |
 | [common.py](common.py) | SMU 公共校验 |
 | [points.py](points.py) | 线性、分段、对数及显式电压列表 |

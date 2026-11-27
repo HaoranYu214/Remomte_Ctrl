@@ -4,8 +4,8 @@ r"""Generic dry-run runner for PMU test scripts.
 
 Usage:
     python src\keithley4200\tools\dry_run.py
-    python src\keithley4200\tools\dry_run.py measurements\pmu\ftj\ftj_RV2.py
-    python src\keithley4200\tools\dry_run.py --no-save measurements\pmu\ftj\ftj_RV2.py
+    python src\keithley4200\tools\dry_run.py measurements\pmu\ftj\ftj_RV.py
+    python src\keithley4200\tools\dry_run.py --no-save measurements\pmu\ftj\ftj_RV.py
 
 The target script is executed, but instrument communication is intercepted and
 printed instead of sent to the real PMU.
@@ -29,7 +29,7 @@ REPO_ROOT = next(
 )
 SRC_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SCRIPT = (
-    REPO_ROOT / "measurements" / "pmu" / "ftj" / "ftj_RV2.py"
+    REPO_ROOT / "measurements" / "pmu" / "ftj" / "ftj_RV.py"
     if REPO_ROOT is not None else None
 )
 
@@ -82,10 +82,12 @@ class DryRunState:
                     sequence[key].extend(values)
                 else:
                     sequence[key] = values
-        elif name == ":PMU:SARB:WFM:SEQ:LIST":
-            self.execution[int(args[0])] = [
-                (int(args[i]), int(args[i + 1])) for i in range(1, len(args), 2)
-            ]
+        elif name in {":PMU:SARB:WFM:SEQ:LIST", ":PMU:SARB:WFM:SEQ:LIST:ADD"}:
+            values = [(int(args[i]), int(args[i + 1])) for i in range(1, len(args), 2)]
+            if name.endswith(":ADD"):
+                self.execution.setdefault(int(args[0]), []).extend(values)
+            else:
+                self.execution[int(args[0])] = values
         elif name == ":PMU:EXECUTE":
             self.records = self._generate_segments() if self.segment_arb else self._generate_pulses()
         elif name == ":PMU:DATA:COUNT?":
@@ -335,6 +337,9 @@ def install_dry_run_hooks(no_save=False):
             def __exit__(self, exc_type, exc, tb):
                 return False
 
+            def close(self):
+                print(f"# SKIP_SAVE ExcelWriter.close -> {self.path}")
+
         def fake_save_channels_separate_excel(dfs, path, **kwargs):
             print(f"# SKIP_SAVE save_channels_separate_excel -> {path}")
             return True
@@ -360,6 +365,10 @@ def install_dry_run_hooks(no_save=False):
         output.reserve_output_stem = lambda directory, name: Path(directory) / f"{name}_r001"
         output.prepare_output_dir = lambda directory: Path(directory)
         output.save_summary_workbook = lambda rows, path, **kwargs: print(f"# SKIP_SAVE summary -> {path}")
+        # Merging retry records open()s the temporary files directly and deletes checkpoints, bypassing the ExcelWriter hook above.
+        from keithley4200.pmu import recorded_acquisition
+        recorded_acquisition.consolidate_attempts = (
+            lambda path, stem, records: print(f"# SKIP_SAVE consolidate_attempts -> {path}"))
         data_processing.save_channels_separate_excel = fake_save_channels_separate_excel
         data_processing.save_csv = fake_save_csv
         data_processing.save_excel = fake_save_excel

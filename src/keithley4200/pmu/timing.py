@@ -20,8 +20,8 @@ def nls_padding_time(params):
     total, delay, edge, dwell = (
         float(params[name]) for name in ("TotalDelay", "Delaytime", "Rt_s", "Dwell")
     )
-    if not all(math.isfinite(v) and v > 0 for v in (total, delay, edge, dwell)):
-        raise ValueError("NLS TotalDelay, Delaytime, Rt_s and Dwell must be finite and positive.")
+    if not all(math.isfinite(v) and v > 0 for v in (total, edge, dwell)) or not math.isfinite(delay) or delay < 0:
+        raise ValueError("NLS TotalDelay, Rt_s and Dwell must be positive; Delaytime must be nonnegative.")
     occupied = 2 * delay + 2 * edge + dwell
     padding = total - occupied
     if math.isclose(total, occupied, rel_tol=0.0, abs_tol=1e-15):

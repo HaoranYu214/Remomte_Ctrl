@@ -6,15 +6,21 @@ PMU Segment Arb configuration, execution, and output control.
 """
 
 import time
+import sys
+import re
+import math
+
+from keithley4200.smu.common import clear_kxci_error, raise_for_kxci_error
 
 
 # 4225-PMU Segment ARB hardware/KXCI limits shared by every test entry.
 # Keep these here instead of copying numeric literals into individual tests.
 #
-# Project limit: 2048 defined segments per channel across all sequences; loops reuse stored definitions.
-# KXCI Rev. D explicitly documents 2048 DATA:GET points per block (7-7), not this storage limit.
-# The storage limit retains the project setting; confirm its hardware basis in the Pulse Card user manual.
-MAX_SEGMENTS_PER_SEQUENCE = 2048
+# Tektronix 4200A-SCS datasheet, Segment ARB and Timing: per-channel limits.
+# https://www.tek.com.cn/datasheet/4200a-scs-parameter-analyzer
+# Loops reuse stored definitions; DATA:GET's 2048-point block is unrelated.
+MAX_SEGMENTS_PER_SEQUENCE = 2048  # Legacy public name; total stored per channel.
+MAX_SEQUENCES_PER_CHANNEL = 512  # KXCI Rev. D 7-48, 7-56: sequence IDs 1..512.
 
 # KXCI can return at most 65,536 generated measurement points for one test
 # (per channel). If the requested/default rate would exceed this buffer, KXCI
@@ -30,12 +36,73 @@ KXCI_DEFAULT_SAMPLE_RATE = 200e6
 # === Output control ===
 
 def power_off_outputs(Q, channels):
-    """Best-effort output shutdown after readout; safe to call repeatedly."""
-    for ch in channels:
+    """Stop active tests before disabling outputs (KXCI 7-4, 7-32).
+
+    ABORT stops ALL PGU/PMU channels and switches their outputs off; it
+    preserves acquired buffers. OUTPUT:STATE alone is invalid while running
+    (-980). The status is queried first, also during exception unwinding, and
+    ABORT is sent only when a test is running or the status is unknown: an
+    ABORT sent to an idle PMU was seen to leave KXCI without a reply (VISA
+    timeout on the ABORT and on the next query). Normal idle readout never
+    sends ABORT/INIT. Polling is bounded; each query also depends on the
+    transport timeout. A failure is reported, never interpreted as a
+    confirmed shutdown.
+    """
+    channels = tuple(channels)
+    if not channels:
+        return
+    unwinding = sys.exc_info()[0] is not None
+    errors = []
+
+    def command(text):
+        response = Q(text)
+        value = str(response or "").strip()
+        if re.search(r"(?<!\d)-\d{3}(?!\d)|\bERROR\b|\bfailed\b", value, re.I):
+            raise RuntimeError(f"{text}: {value}")
+        return value
+
+    def idle():
+        value = command(":PMU:TEST:STATUS?").replace("ACK", "").strip()
+        if value not in ("0", "1"):
+            raise RuntimeError(f"Invalid PMU status: {value!r}")
+        return value == "0"
+
+    try:
+        must_abort = not idle()
+    except Exception:
+        # An unknown state must not prevent the stop command being sent.
+        must_abort = True
+    if must_abort:
         try:
-            Q(f":PMU:OUTPUT:STATE {ch}, 0")
-        except Exception:
-            pass
+            command(":PMU:ABORT")
+        except Exception as exc:
+            errors.append(str(exc))
+        stopped = False
+        for _ in range(20):
+            try:
+                stopped = idle()
+                if stopped:
+                    break
+            except Exception as exc:
+                errors.append(str(exc))
+                break
+            time.sleep(0.1)
+        if not stopped:
+            errors.append("PMU did not confirm idle after ABORT; output state is unknown")
+    else:
+        stopped = True
+    if stopped:
+        # Try every channel even when one output command fails.
+        for ch in channels:
+            try:
+                command(f":PMU:OUTPUT:STATE {ch}, 0")
+            except Exception as exc:
+                errors.append(str(exc))
+    if errors:
+        message = "PMU SHUTDOWN NOT CONFIRMED: " + "; ".join(errors)
+        print(message, file=sys.stderr, flush=True)
+        if not unwinding:
+            raise RuntimeError(message)
 
 
 # === Segment Arb configuration ===
@@ -49,15 +116,27 @@ def power_off_outputs(Q, channels):
 # uses previously measured calibration data; it does not perform calibration.
 # LLEC applies iterative pulses before acquisition (7-10); confirm support for
 # the intended SARB mode rather than assuming every accepted option is supported.
+def validate_sample_rate(value, name='SAMPLE_RATE'):
+    """None leaves KXCI in control; a number is only a requested rate (7-23/24)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f'{name} must be None or an integer in [1000, 200000000]')
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'{name} must be None or an integer in [1000, 200000000]') from exc
+    if not math.isfinite(number) or not 1000 <= number <= 200_000_000 or number != int(number):
+        raise ValueError(f'{name} must be None or an integer in [1000, 200000000]')
+    return int(number)
+
+
 def _apply_common_pmu_options(Q, channels, options=None):
     """Apply optional PMU setup shared by pulse and segARB tests."""
     if not options:
         return
-    sample_rate = options.get("SAMPLE_RATE")
+    sample_rate = validate_sample_rate(options.get("SAMPLE_RATE"))
     if sample_rate is not None:
-        sample_rate = float(sample_rate)
-        if not 1e3 <= sample_rate <= 200e6:
-            raise ValueError("PMU SAMPLE_RATE must be between 1e3 and 200e6 samples/s.")
         Q(f":PMU:SAMPLE:RATE {sample_rate:.12g}")
     if options.get("ENABLE_CONNECTION_COMP", False):
         comp_channels = options.get("CONNECTION_COMP_CHANNELS", channels)
@@ -212,9 +291,16 @@ def validate_ssr_execution(seq_configs, seq_list=None):
 # unmeasured segments use start=stop=0. Sequence IDs are 1-512; hardware loops
 # are 1-1e12 (7-56). Not every manual boundary is validated by this helper.
 # These are instrument command bounds, not a verified safe operating area for a DUT.
+def _validate_sequence_id(seq_id):
+    if (isinstance(seq_id, (bool, str)) or not math.isfinite(float(seq_id))
+            or seq_id != int(seq_id) or not 1 <= seq_id <= MAX_SEQUENCES_PER_CHANNEL):
+        raise ValueError(f'Segment Arb sequence ID must be an integer in 1..{MAX_SEQUENCES_PER_CHANNEL}')
+
+
 def configure_segARB_sequence(Q, ch, seq_id, start_voltages, stop_voltages, time_values,
                               meas_types=None, meas_start=None, meas_stop=None, ssr=None):
     """Configure a sequence, splitting long arrays into command/:ADD chunks."""
+    _validate_sequence_id(seq_id)
     n_segments = len(start_voltages)
     if n_segments > MAX_SEGMENTS_PER_SEQUENCE:
         raise ValueError(
@@ -317,6 +403,8 @@ def auto_align_channels(seq_configs):
 def _validate_segment_arb_storage(seq_configs):
     """Validate the 2048 stored-segment allowance independently per channel."""
     for ch, configs in seq_configs.items():
+        if len(configs) > MAX_SEQUENCES_PER_CHANNEL:
+            raise ValueError(f'CH{ch} defines {len(configs)} sequences; limit is {MAX_SEQUENCES_PER_CHANNEL}')
         total_segments = sum(len(config[3]) for config in configs)
         if total_segments > MAX_SEGMENTS_PER_SEQUENCE:
             raise ValueError(
@@ -334,6 +422,7 @@ def validate_segment_arb_configs(seq_configs):
             if len(config) < 4:
                 raise ValueError(f"CH{channel} Segment Arb config is incomplete.")
             seq_id, start_v, stop_v, time_values = config[:4]
+            _validate_sequence_id(seq_id)
             segment_count = len(time_values)
             if len(start_v) != segment_count or len(stop_v) != segment_count:
                 raise ValueError(
@@ -371,6 +460,9 @@ def execute_segARB_test(Q, channels, seq_configs, seq_list=None, current_ranges=
     validate_segment_arb_configs(seq_configs)
     validate_ssr_execution(seq_configs, seq_list)
 
+    # KXCI still answers ACK when a command fails; the error is only in :ERROR:LAST:GET (manual 4-2/4-3).
+    # Clear old errors first and check again before EXECUTE, so every setting of this run was accepted.
+    clear_kxci_error(Q)
     # INIT 1 selects Segment Arb; 0 selects standard pulse mode. INIT resets ranges/sample rate (7-9, 7-23).
     Q(":PMU:INIT 1")
 
@@ -412,11 +504,18 @@ def execute_segARB_test(Q, channels, seq_configs, seq_list=None, current_ranges=
 
     for ch, exec_list in seq_list.items():
         if exec_list:
-            seq_str = ", ".join([f"{sid}, {loop}" for sid, loop in exec_list])
-            Q(f":PMU:SARB:WFM:SEQ:LIST {ch}, {seq_str}")
+            # Keep transport messages bounded. LIST:ADD appends (KXCI 7-57);
+            # 64 pairs is our message-size choice, not a claimed hardware limit.
+            for offset in range(0, len(exec_list), 64):
+                chunk = exec_list[offset:offset + 64]
+                seq_str = ", ".join(f"{sid}, {loop}" for sid, loop in chunk)
+                suffix = ":ADD" if offset else ""
+                Q(f":PMU:SARB:WFM:SEQ:LIST{suffix} {ch}, {seq_str}")
 
     for ch in channels:
         Q(f":PMU:OUTPUT:STATE {ch}, 1")
+    # Must be checked before EXECUTE: queries during a running test return -980. On error the test is not started.
+    raise_for_kxci_error(Q, context="PMU Segment Arb setup")
     Q(":PMU:EXECUTE")
 
     print("Waiting for Segment Arb test completion...")

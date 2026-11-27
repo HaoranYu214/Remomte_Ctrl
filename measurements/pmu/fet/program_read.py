@@ -46,7 +46,7 @@ from keithley4200.pmu.session import PMUSession
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 GATE_CH, DRAIN_CH, SOURCE_SMU = 1, 2, 3
 PREVIEW_ONLY = False
 SAVE_WAVEFORM_PREVIEW = True
@@ -67,34 +67,34 @@ SEGARB_OPTIONS = {
 
 # Edit experiment parameters here. Workflow overrides are copied for each run.
 params = {
-    'program_levels': (-3,),
-    'cycles': 10,
-    'train_count': 10,
-    'program_base': 0.0,
-    'program_rise': 1e-06,
-    'program_plateau': 1e-05,
-    'program_fall': 1e-06,
-    'program_rest': 1e-05,
-    'float_gate_during_read': False,
+    'program_levels': (-3,),  # Program (write) voltages, V
+    'cycles': 10,  # Cycles of the whole write/read set
+    'train_count': 10,  # Pulses per write
+    'program_base': 0.0,  # Write pulse base, V
+    'program_rise': 1e-06,  # Write rise time, s
+    'program_plateau': 1e-05,  # Write plateau time, s
+    'program_fall': 1e-06,  # Write fall time, s
+    'program_rest': 1e-05,  # Wait after the write pulse, s
+    'float_gate_during_read': False,  # True: disconnect the gate through the SSR during reads
     'ssr_switch_time': 50e-6,  # SSR transition guard; hardware minimum is 25 us.
-    'read_gate_voltage': 0,
-    'read_drain_voltage': 2,
-    'read_base': 0.0,
-    'read_delay': 0.001,
-    'read_rise': 0.0001,
-    'read_plateau': 0.001,
-    'read_fall': 0.0001,
-    'read_rest': 0.0001,
-    'measure_start_fraction': 0.2,
-    'measure_stop_fraction': 0.9,
-    'gate_current_range': 1e-05,
-    'drain_current_range': 1e-07,
-    'source_voltage': 0.0,
-    'source_compliance': 0.001,
-    'max_segments_per_sequence': MAX_SEGMENTS_PER_SEQUENCE,
+    'read_gate_voltage': 0,  # Gate voltage during read, V
+    'read_drain_voltage': 2,  # Drain voltage during read, V
+    'read_base': 0.0,  # Read pulse base, V
+    'read_delay': 0.001,  # Wait from the end of the write to the read, s
+    'read_rise': 0.0001,  # Read rise time, s
+    'read_plateau': 0.001,  # Read plateau time, s
+    'read_fall': 0.0001,  # Read fall time, s
+    'read_rest': 0.0001,  # Wait after the read, s
+    'measure_start_fraction': 0.2,  # Read window start (fraction of the plateau)
+    'measure_stop_fraction': 0.9,  # Read window end (fraction of the plateau)
+    'gate_current_range': 1e-05,  # Gate current measurement range, A
+    'drain_current_range': 1e-07,  # Drain current measurement range, A ("auto" for autorange)
+    'source_voltage': 0.0,  # Source SMU voltage, V
+    'source_compliance': 0.001,  # Source SMU compliance, A
+    'max_segments_per_sequence': MAX_SEGMENTS_PER_SEQUENCE,  # Maximum segments per sequence (instrument limit)
 }
 
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\06-08-2026\03C5_FET\FeFET 2\D40-5um gap circular\single")
+SAVE_DIR = Path("data/fet/program_read")
 
 
 # Append unmeasured wait segments; split waits longer than 1 s into multiple segments.

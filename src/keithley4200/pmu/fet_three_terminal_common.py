@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
@@ -27,8 +28,9 @@ def source_smu_off(query, channel):
     try:
         query("US")
         query(f"DV{channel}")
-    except Exception:
-        pass
+    except Exception as exc:
+        # Do not interrupt the shutdown, but make it visible that the SMU may still be sourcing.
+        print(f"WARNING: switching SMU{channel} off failed, it may still be sourcing: {exc}", file=sys.stderr, flush=True)
 
 
 def read_fet_channels(query, gate_channel, drain_channel, *, float_gate=False):

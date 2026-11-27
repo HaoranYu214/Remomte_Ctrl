@@ -144,15 +144,24 @@ def reserve_summary_stem(directory, label="summary"):
     return reserve_output_stem(directory, f"{label}_{stamp}"), run_time
 
 
+REPLACE_ATTEMPTS = 30
+REPLACE_RETRY_S = 0.5
+
+
 def save_atomic_workbook(sheets, path):
     """Write sheet-name/DataFrame pairs, replacing the target only on success.
 
     The temporary workbook lives beside the destination for atomic replacement.
     On writing or replacement failure, the old workbook is retained and the
     temporary file is removed. Callers own sheet layouts and parameter metadata.
+
+    On Windows the replacement fails with PermissionError while another program
+    holds the destination open (virus scanner, search indexer, sync client, or
+    Excel). Transient locks are retried for about 15 s before giving up.
     """
     import os
     import tempfile
+    import time
     import pandas as pd
 
     path = Path(path)
@@ -168,7 +177,14 @@ def save_atomic_workbook(sheets, path):
             for name, frame in sheets.items():
                 frame.to_excel(writer, sheet_name=name, index=False)
             writer.close()
-        os.replace(temporary, path)
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(REPLACE_RETRY_S)
     finally:
         Path(temporary).unlink(missing_ok=True)
     return path

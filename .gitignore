@@ -4,3 +4,15 @@ __pycache__/
 # Local instrument configuration backups and generated measurement data.
 /.local/
 data/
+
+# Local AI-assistant rules and outputs.
+/.agents/
+/AGENTS.md
+/CLAUDE.md
+/Claude outputs/
+
+# Vendor manuals and official examples stay local; only the parameter summary is published.
+/reference/*
+!/reference/manuals/
+/reference/manuals/*
+!/reference/manuals/PARAMETER_LIMITS.md

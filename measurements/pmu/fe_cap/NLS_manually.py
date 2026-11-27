@@ -31,21 +31,21 @@ from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs
 from keithley4200.pmu.session import PMUSession
 from keithley4200.pmu.timing import nls_padding_time
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 params = dict(
-    offset=0,
-    Vp=5,
-    Rt_p=5e-5,
-    Delaytime=100e-6,
-    Vsquare=1.5,
-    Rt_s=1e-7,
-    TotalDelay=1e-3,
-    Dwell=1e-4,
-    Irange1=1e-4,
-    Irange2=1e-4,
-    MeasureSquare=False,
-    area_cm2=7.0686e-6,
+    offset=0,  # DC offset added to the whole waveform, V
+    Vp=5,  # Peak voltage relative to offset, V
+    Rt_p=5e-5,  # Ramp time of the triangular preset/read pulses (0 -> peak), s
+    Delaytime=100e-6,  # Wait between pulses, s
+    Vsquare=1.5,  # Square disturb voltage (signed), V
+    Rt_s=1e-7,  # Rise/fall time of the square disturb pulse, s
+    TotalDelay=1e-3,  # Total time from the end of the preset fall to the start of the first read rise, s
+    Dwell=1e-4,  # Plateau time of the square disturb pulse, s
+    Irange1=1e-4,  # CH1 current measurement range, A (not compliance)
+    Irange2=1e-4,  # CH2 current measurement range, A (not compliance)
+    MeasureSquare=False,  # False: the square segment is not sampled (still applied)
+    area_cm2=7.0686e-6,  # Electrode area, cm², for current/polarization density
 )
 SEGARB_OPTIONS = {
     "ENABLE_CONNECTION_COMP": False,
@@ -54,7 +54,7 @@ SEGARB_OPTIONS = {
     "ENABLE_LLEC": False,
 }
 
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\19-08-2026\Johanna\NLS")
+SAVE_DIR = Path("data/fe_cap/NLS_manually")
 PREVIEW_ONLY = True
 
 

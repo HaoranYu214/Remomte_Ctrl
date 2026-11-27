@@ -8,23 +8,14 @@ DV/DI/TI/TV commands.
 from __future__ import annotations
 
 import time
-from .points import build_segmented_voltage_path  # Backward-compatible import location.
 
 from .common import (
     clear_kxci_error,
     normalize_channels,
     raise_for_kxci_error,
-    validate_channel,
 )
 
 
-SOURCE_VOLTAGE = 1
-SOURCE_CURRENT = 2
-
-FUNCTION_VAR1 = 1
-FUNCTION_VAR2 = 2
-FUNCTION_CONSTANT = 3
-FUNCTION_VAR1_RATIO = 4
 DEFAULT_AVAILABLE_CHANNELS = (1, 2, 3, 4)
 
 
@@ -44,12 +35,6 @@ def initialize_system_mode(query, *, available_channels=DEFAULT_AVAILABLE_CHANNE
     query("BC")
     query("*RST")
     return disable_system_channels(query, available_channels)
-
-
-def configure_auto_standby(query, channels, *, enabled=True):
-    """Put active SMUs in standby automatically when a test completes."""
-    for channel in normalize_channels(channels, name="active_channels"):
-        query(f"ST {channel}, {1 if enabled else 0}")
 
 
 def shutdown_system_mode(query, channels):
@@ -72,96 +57,6 @@ def shutdown_system_mode(query, channels):
             pass
 
 
-def define_channel(
-    query,
-    channel,
-    voltage_name,
-    current_name,
-    *,
-    source_mode=SOURCE_VOLTAGE,
-    source_function=FUNCTION_CONSTANT,
-):
-    channel = validate_channel(channel)
-    for name, value in (("voltage_name", voltage_name), ("current_name", current_name)):
-        if not value or len(str(value)) > 6:
-            raise ValueError(f"{name} must contain 1 to 6 characters.")
-    if source_mode not in (SOURCE_VOLTAGE, SOURCE_CURRENT, 3):
-        raise ValueError("source_mode must be voltage, current, or common.")
-    if source_function not in (
-        FUNCTION_VAR1,
-        FUNCTION_VAR2,
-        FUNCTION_CONSTANT,
-        FUNCTION_VAR1_RATIO,
-    ):
-        raise ValueError("source_function must be a valid KXCI CH function.")
-    query(
-        f"CH{channel}, '{voltage_name}', '{current_name}', "
-        f"{source_mode}, {source_function}"
-    )
-
-
-# SMU voltage source bounds (5-16, 5-33): -210..210 V, further constrained by
-# the installed module/range. Current compliance maximum magnitude is 0.105 A
-# for 4200/4201 or 1.05 A for 4210/4211; this is not a DUT safety recommendation.
-# VL minimum compliance is 100 pA with a preamp, 100 nA without (5-16).
-def configure_constant_voltage(query, channel, voltage, current_compliance):
-    channel = validate_channel(channel)
-    query(f"VC{channel}, {voltage}, {current_compliance}")
-
-
-def configure_constant_current(query, channel, current, voltage_compliance):
-    channel = validate_channel(channel)
-    query(f"IC{channel}, {current}, {voltage_compliance}")
-
-
-# RG sets the autorange floor (5-41), not current compliance; source helpers configure compliance separately.
-# Range floor: 100 nA without a preamp, down to 1 pA with one; maximum
-# measurement range is 100 mA or 1 A depending on the SMU model (5-41).
-def configure_current_range(query, channel, current_range):
-    """Set the lowest current measurement range for one SMU channel.
-
-    Use ``None`` or ``"auto"`` to leave the instrument in its default autorange
-    behavior. Numeric values send the System Mode ``RG`` command.
-    """
-    if current_range is None:
-        return
-    channel = validate_channel(channel)
-    if isinstance(current_range, str):
-        if current_range.strip().lower() in ("auto", "default", ""):
-            return
-        current_range = float(current_range)
-    current_range = float(current_range)
-    if current_range <= 0:
-        raise ValueError("current_range must be positive, 'auto', or None.")
-    query(f"RG {channel}, {current_range:.9g}")
-
-
-def configure_linear_voltage_sweep(
-    query,
-    *,
-    start,
-    stop,
-    step,
-    current_compliance,
-    sweep_variable=1,
-):
-    validate_linear_sweep(start, stop, step)
-    query(f"VR{sweep_variable}, {start}, {stop}, {step}, {current_compliance}")
-
-
-def configure_linear_current_sweep(
-    query,
-    *,
-    start,
-    stop,
-    step,
-    voltage_compliance,
-    sweep_variable=1,
-):
-    validate_linear_sweep(start, stop, step)
-    query(f"IR{sweep_variable}, {start}, {stop}, {step}, {voltage_compliance}")
-
-
 def linear_sweep_point_count(start, stop, step):
     """Return the KXCI VAR1 point count defined by the programming manual."""
     start = float(start)
@@ -170,107 +65,6 @@ def linear_sweep_point_count(start, stop, step):
     if step == 0:
         raise ValueError("Linear sweep step must be nonzero.")
     return int(abs((stop - start) / step) + 1.5)
-
-
-def validate_linear_sweep(start, stop, step):
-    """Reject linear sweeps that KXCI cannot represent safely."""
-    point_count = linear_sweep_point_count(start, stop, step)
-    if point_count < 1:
-        raise ValueError("Linear sweep must contain at least one point.")
-    if point_count > 1024:
-        raise ValueError(
-            f"KXCI VAR1 sweeps are limited to 1024 points; requested {point_count}."
-        )
-    return point_count
-
-
-# VL accepts at most 4096 expanded list points (5-16), not 4096 turning points.
-def configure_list_voltage_sweep(
-    query,
-    values,
-    *,
-    channel,
-    current_compliance,
-    mode=1,
-):
-    """Configure a voltage list on the actual SMU/VS channel number."""
-    values = [float(value) for value in values]
-    channel = validate_channel(channel)
-    if not values:
-        raise ValueError("values must contain at least one voltage.")
-    if len(values) > 4096:
-        raise ValueError("KXCI list sweeps are limited to 4096 points.")
-    value_text = ",".join(f"{float(value):.12g}" for value in values)
-    if mode not in (0, 1):
-        raise ValueError("List sweep mode must be 0 (subordinate) or 1 (master).")
-    query(f"VL{channel},{mode},{current_compliance},{value_text}")
-
-
-
-
-# DT: 0-6.553 s; HT: 0-655.3 s; IT1/2/3: 0.1/1/10 PLC (5-10, 5-12, 5-39).
-# IT4 custom values: delay/filter factors 0-100 and integration 0.01-10 PLC.
-# Host-side timeout/settle parameters are software policy, not these KXCI delays.
-def configure_timing(
-    query,
-    *,
-    hold_time=0.0,
-    sweep_delay=0.0,
-    integration="IT1",
-):
-    """Configure hold, per-point delay, and SMU integration settings.
-
-    integration accepts IT1/IT2/IT3, or a complete custom command such as
-    ``IT4, delay_factor, filter_factor, aperture_plc``.
-    """
-    hold_time = float(hold_time)
-    sweep_delay = float(sweep_delay)
-    if hold_time < 0:
-        raise ValueError("hold_time must be nonnegative.")
-    if not 0 <= sweep_delay <= 6.553:
-        raise ValueError("sweep_delay must be between 0 and 6.553 seconds.")
-    query(f"HT {hold_time:g}")
-    query(f"DT {sweep_delay:g}")
-    integration = str(integration).strip()
-    if not integration.upper().startswith("IT"):
-        raise ValueError("integration must be an IT command.")
-    query(integration)
-
-
-def configure_measurement_list(
-    query,
-    variables,
-    *,
-    display_mode=2,
-    current_ranges=None,
-):
-    variables = [str(variable) for variable in variables]
-    if not variables or len(variables) > 6:
-        raise ValueError("KXCI LI requires between 1 and 6 variables.")
-    invalid_variables = [
-        variable
-        for variable in variables
-        if not variable
-        or (
-            len(variable) > 6
-            and not (
-                len(variable) == 7
-                and variable[-1].upper() in {"T", "S"}
-                and len(variable[:-1]) <= 6
-            )
-        )
-    ]
-    if invalid_variables:
-        raise ValueError(
-            "KXCI measurement names must contain at most 6 characters; "
-            "a seventh character is allowed only for a T/S suffix."
-        )
-    variable_text = ", ".join(f"'{variable}'" for variable in variables)
-    query(f"SM DM{display_mode}")
-    if current_ranges:
-        for channel, current_range in current_ranges:
-            configure_current_range(query, channel, current_range)
-    query(f"LI {variable_text}")
 
 
 def estimate_smu_timeout_s(

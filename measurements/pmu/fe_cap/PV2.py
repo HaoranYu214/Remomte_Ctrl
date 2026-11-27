@@ -28,25 +28,26 @@ for path in (SRC_ROOT, REPO_ROOT):
 from keithley4200.pmu.preview import preview_sequence_configs
 from keithley4200.output import measurement_name, reserve_output_stem, time_tag, saved_at
 from keithley4200.output import set_workbook_author
-from keithley4200.pmu.current_range import acquire_with_auto_current_range
-from keithley4200.pmu.data_processing import read_both_channels
-from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs
+from keithley4200.pmu.current_range import acquire_two_channels_with_auto_range
+from keithley4200.analysis.fecap import analyze_pv2 as analyze_pv2_data
 from keithley4200.pmu.session import PMUSession
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 from keithley4200.parameter_defaults import remember_current_ranges
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 params = dict(
-    rise_time=2.5e-4,
-    delay_time=0.9,
-    Vp=4.5,
-    offset=0,
-    # area_cm2=(10*1e-4)**2*3.14,
+    # False: zero pre/post amplitude around offset; keep timing and sampling.
+    enable_prepost=False,
+    rise_time=2.5e-4,  # Ramp time from offset to the peak, s
+    delay_time=1e-3,  # Wait at offset between pulses, s
+    Vp=5,  # Peak voltage relative to offset, V
+    offset=0,  # DC offset added to the whole waveform, V
+    area_cm2=(20*1e-4)**2*3.14,  # Electrode area, cm², for current/polarization density
     # area_cm2=4e-6,
-    area_cm2=(30*1e-4)**2,
-    Irange1=1e-05,
-    Irange2=1e-06,
+    # area_cm2=(20*1e-4)**2,
+    Irange1=0.0001,
+    Irange2=1e-05,  # CH2 current measurement range, A (not compliance)
 )
 SEGARB_OPTIONS = {
     "ENABLE_CONNECTION_COMP": False,
@@ -54,34 +55,8 @@ SEGARB_OPTIONS = {
     "LOAD_RESISTANCE": 1e6,
     "ENABLE_LLEC": False,
 }
-PREVIEW_ONLY = True
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\14-09-2026\04A1_2700_1200_300\L30_3")
-
-
-# Split returned samples equally into two PV loops, with and without a wait.
-def _split_complete_loops(time, voltage, current):
-    """Split measured points equally into delayed and non-delayed loops."""
-    point_count = len(voltage)
-    split_index = point_count // 2
-    if split_index < 3 or point_count - split_index < 3:
-        raise ValueError("PV2 returned too few points to split into two loops.")
-
-    return (
-        (time[:split_index], voltage[:split_index], current[:split_index]),
-        (time[split_index:], voltage[split_index:], current[split_index:]),
-    )
-
-# Arrange two loops side by side in four columns, padding unequal lengths with NaN.
-def _build_loop_sheet(delay_loop, no_delay_loop):
-    """Build one four-column loop table, padding unequal point counts with NaN."""
-    return pd.DataFrame(
-        {
-            "Voltage_Delay": pd.Series(delay_loop["Voltage"].to_numpy()),
-            "Polarization_Delay": pd.Series(delay_loop["Polarization"].to_numpy()),
-            "Voltage_NoDelay": pd.Series(no_delay_loop["Voltage"].to_numpy()),
-            "Polarization_NoDelay": pd.Series(no_delay_loop["Polarization"].to_numpy()),
-        }
-    )
+PREVIEW_ONLY = False
+SAVE_DIR = Path("data/fe_cap/PV2")
 
 
 # Reserve one shared file stem for data and plots, registering a run number to avoid overwrites.
@@ -106,14 +81,21 @@ def make_pv2_seq_configs(*, channels=None, parameters=None):
 
     rise_time = parameters["rise_time"]
     delay_time = parameters["delay_time"]
+    if not np.isfinite(delay_time) or delay_time < 0:
+        raise ValueError("delay_time must be finite and nonnegative.")
     vp = parameters["Vp"]
     offset = parameters["offset"]
+
+    enable_prepost = parameters.get("enable_prepost", True)
+    if not isinstance(enable_prepost, bool):
+        raise ValueError("enable_prepost must be True or False.")
+    prepost_vp = vp if enable_prepost else 0.0
 
     start_voltages = [
         0,
         offset,
         offset,
-        -vp + offset,
+        -prepost_vp + offset,
         offset,
         offset,
         vp + offset,
@@ -124,7 +106,7 @@ def make_pv2_seq_configs(*, channels=None, parameters=None):
     stop_voltages = [
         offset,
         offset,
-        -vp + offset,
+        -prepost_vp + offset,
         offset,
         offset,
         vp + offset,
@@ -148,6 +130,15 @@ def make_pv2_seq_configs(*, channels=None, parameters=None):
     # Segments 0-3 are the pre/post triangle and segment 4 is the offset hold.
     # Only the main PV2 sweep in segments 5-9 is measured and integrated.
     meas_types = [0, 0, 0, 0, 0, 2, 2, 2, 2, 2]
+
+    # Omit only optional zero-duration waits; preserve every measured slope.
+    if delay_time == 0:
+        delay_segments = (4,)
+        keep = [index for index in range(len(time_values)) if index not in delay_segments]
+        start_voltages = [start_voltages[index] for index in keep]
+        stop_voltages = [stop_voltages[index] for index in keep]
+        time_values = [time_values[index] for index in keep]
+        meas_types = [meas_types[index] for index in keep]
 
     ch1_config = (1, start_voltages, stop_voltages, time_values, meas_types)
     ch2_config = (1, [0.0] * len(time_values), [0.0] * len(time_values), time_values, meas_types)
@@ -191,145 +182,27 @@ def build_params_table(*, channels=None, inst=None, parameters=None, segarb_opti
     return pd.DataFrame(rows)
 
 
-# Acquire both channels through an existing query connection; adjust fixed current ranges and retry as needed.
-# Update this run's parameters and persist accepted Irange1/Irange2 defaults; a retry reapplies the waveform.
 def acquire_with_auto_range(query, *, channels=None, parameters=None, segarb_options=None):
-    """Repeat PV2 acquisition until both channel ranges are suitable."""
+    """Acquire PV2 with auto-ranging; accepted ranges are written back to params in this file."""
     parameters = params if parameters is None else parameters
     channels = tuple(channels) if channels is not None else (CH1, CH2)
-    ch1, ch2 = channels
     segarb_options = remap_channel_options(SEGARB_OPTIONS, (CH1, CH2), channels, segarb_options)
-
-    # Execute once at fixed ranges, read both channels and turn outputs off; empty data raises an error.
-    def acquire_once(ranges):
-        current_ranges = {ch1: ranges["Irange1"], ch2: ranges["Irange2"]}
-        execute_segARB_test(
-            query,
-            [ch1, ch2],
-            make_pv2_seq_configs(channels=channels, parameters=parameters),
-            current_ranges=current_ranges,
-            options=segarb_options,
-        )
-        df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
-        power_off_outputs(query, (ch1, ch2))
-        if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-            raise ValueError("PV2 returned empty channel data during range check.")
-        return df_ch1, df_ch2
-
-    result, final_ranges, _assessments = acquire_with_auto_current_range(
-        acquire_once,
-        {
-            "Irange1": parameters["Irange1"],
-            "Irange2": parameters["Irange2"],
-        },
-        {
-            "Irange1": lambda data: data[0][f"Current {ch1}"].to_numpy(),
-            "Irange2": lambda data: data[1][f"Current {ch2}"].to_numpy(),
-        },
-        labels={"Irange1": "I1", "Irange2": "I2"},
-        test_name="PV2",
+    frames, final_ranges = acquire_two_channels_with_auto_range(
+        query, make_pv2_seq_configs(channels=channels, parameters=parameters),
+        channels=channels, ranges=parameters, segarb_options=segarb_options, test_name="PV2",
     )
     remember_current_ranges(params, final_ranges, __file__)
     parameters.update(final_ranges)
-    return result
+    return frames
 
 
-# Integrate current from zero charge, then shift polarization to make positive/negative remanence symmetric.
-def _integrate_loop_from_zero(time, voltage, current, area_cm2, *, parameters=None):
-    """Integrate from Q=0, then shift polarization so the two Pr values are symmetric."""
-    parameters = params if parameters is None else parameters
-
-    if len(current) < 3:
-        raise ValueError("PV2 loop has too few points for integration.")
-    if area_cm2 <= 0:
-        raise ValueError("area_cm2 must be positive.")
-
-    raw_time = np.asarray(time, dtype=float)
-    voltage = np.asarray(voltage, dtype=float)
-    current = np.asarray(current, dtype=float)
-    loop_duration = 4.0 * parameters["rise_time"]
-    # PMU timestamps are quantized to 100 ns, while waveform samples can be much
-    # denser (20 ns in the current setup). Use the programmed loop duration so
-    # every measured point receives its actual uniform integration interval.
-    local_time = np.linspace(0.0, loop_duration, len(current))
-    charge = np.zeros(len(current), dtype=float)
-    dt = np.diff(local_time)
-    charge[1:] = np.cumsum(0.5 * (current[:-1] + current[1:]) * dt)
-    polarization = charge / area_cm2 * 1e6
-
-    positive_peak = int(np.argmax(voltage))
-    negative_peak = positive_peak + int(np.argmin(voltage[positive_peak:]))
-    if negative_peak <= positive_peak:
-        raise ValueError("PV2 loop does not contain positive and negative peaks.")
-
-    offset = parameters["offset"]
-    positive_pr_index = positive_peak + int(
-        np.argmin(np.abs(voltage[positive_peak : negative_peak + 1] - offset))
-    )
-    negative_pr_index = negative_peak + int(
-        np.argmin(np.abs(voltage[negative_peak:] - offset))
-    )
-    pr_center = 0.5 * (
-        polarization[positive_pr_index] + polarization[negative_pr_index]
-    )
-    polarization_centered = polarization - pr_center
-
-    return pd.DataFrame(
-        {
-            "Time": local_time,
-            "RawTime": raw_time,
-            "Voltage": voltage,
-            "Current": current,
-            "Polarization": polarization_centered,
-        }
-    )
-
-
-# Split and independently integrate both PV loops; return per-channel analysis tables without hardware access.
 def analyze_pv2(df_ch1, df_ch2, *, channels=None, parameters=None):
-    """Split points in half and integrate each PV2 loop independently from zero."""
-    parameters = params if parameters is None else parameters
-    channels = tuple(channels) if channels is not None else (CH1, CH2)
-    ch1, ch2 = channels
-
-    if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-        raise ValueError("PV2 returned empty channel data.")
-
-    point_count = min(len(df_ch1), len(df_ch2))
-    time = df_ch1[f"Timestamp {ch1}"].values[:point_count]
-    voltage = (
-        df_ch1[f"Voltage {ch1}"].values[:point_count]
-        - df_ch2[f"Voltage {ch2}"].values[:point_count]
+    """Run the shared PV2 analysis (keithley4200.analysis.fecap) with this file's default channels and parameters."""
+    return analyze_pv2_data(
+        df_ch1, df_ch2,
+        channels=tuple(channels) if channels is not None else (CH1, CH2),
+        parameters=params if parameters is None else parameters,
     )
-    current_i1 = df_ch1[f"Current {ch1}"].values[:point_count]
-    current_i2 = -df_ch2[f"Current {ch2}"].values[:point_count]
-    area_cm2 = parameters.get("area_cm2", 1.0)
-
-    df_total = pd.DataFrame(
-        {
-            "Time": time,
-            "Voltage": voltage,
-            "CurrentI1": current_i1,
-            "CurrentI2": current_i2,
-        }
-    )
-
-    i1_parts = _split_complete_loops(time, voltage, current_i1)
-    i2_parts = _split_complete_loops(time, voltage, current_i2)
-    i1_delay = _integrate_loop_from_zero(*i1_parts[0], area_cm2, parameters=parameters)
-    i1_no_delay = _integrate_loop_from_zero(*i1_parts[1], area_cm2, parameters=parameters)
-    i2_delay = _integrate_loop_from_zero(*i2_parts[0], area_cm2, parameters=parameters)
-    i2_no_delay = _integrate_loop_from_zero(*i2_parts[1], area_cm2, parameters=parameters)
-
-    return {
-        "df_total": df_total,
-        "i1_delay": i1_delay,
-        "i1_no_delay": i1_no_delay,
-        "i2_delay": i2_delay,
-        "i2_no_delay": i2_no_delay,
-        "i1_loops": _build_loop_sheet(i1_delay, i1_no_delay),
-        "i2_loops": _build_loop_sheet(i2_delay, i2_no_delay),
-    }
 
 
 # Save both raw channels, PV2 analysis and parameters in one Excel workbook.
@@ -375,7 +248,7 @@ def run_test(
     save_dir=None,
     segarb_options=None,
 ):
-    """Run PV2 and save one workbook plus the loop figure."""
+    """Run PV2 and save a workbook, polarization loops, and an I2-V figure."""
     parameters = merge_parameters(params, params_override)
     channels = tuple(channels) if channels is not None else (CH1, CH2)
     ch1, ch2 = channels
@@ -428,11 +301,34 @@ def run_test(
         plt.close(fig_i2)
 
 
+        # Reuse measured device voltage and the I2 polarity used for polarization.
+        # Keep acquisition order so the forward/return branches remain connected.
+        fig_iv, ax_iv = plt.subplots(figsize=(6, 5))
+        try:
+            for key, color, label in (
+                ("i2_delay", "tab:blue", f"Delay {parameters['delay_time'] * 1e3:g} ms"),
+                ("i2_no_delay", "tab:orange", "No delay"),
+            ):
+                loop = data[key]
+                ax_iv.plot(loop["Voltage"], loop["Current"], color=color,
+                           linewidth=1.2, label=label)
+            ax_iv.set_xlabel(f"V{ch1} - V{ch2} (V)")
+            ax_iv.set_ylabel(f"-I{ch2} (A)")
+            ax_iv.set_title("PV2 I2-V (sign-corrected)")
+            ax_iv.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
+            ax_iv.legend()
+            ax_iv.grid(alpha=0.3)
+            fig_iv.tight_layout()
+            i2_iv_plot_path = Path(f"{fname_base}_i2_v.png")
+            fig_iv.savefig(i2_iv_plot_path, dpi=300)
+        finally:
+            plt.close(fig_iv)
 
         print(f"Saved PV2 workbook: {workbook_path.resolve()}")
         print(f"Saved PV2 I2 loop: {i2_plot_path.resolve()}")
+        print(f"Saved PV2 I2-V: {i2_iv_plot_path.resolve()}")
         print("PV2 complete.")
-    result = {"output_path": workbook_path}
+    result = {"output_path": workbook_path, "i2_iv_plot_path": i2_iv_plot_path}
     result.update(params=dict(parameters), accepted_current_ranges={key: parameters[key] for key in ("Irange1", "Irange2")})
     result["settings"] = {"inst": inst, "channels": channels, "segarb_options": segarb_options}
     return result

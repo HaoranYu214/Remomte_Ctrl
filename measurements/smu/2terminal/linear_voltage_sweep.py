@@ -35,7 +35,7 @@ from keithley4200.smu.system_mode import initialize_system_mode, shutdown_system
 
 
 # Instrument and wiring defaults: check when changing hardware or connections.
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 # All installed/mapped channels; direct means a direct connection and rpm means routing through an RPM.
 AVAILABLE_CHANNELS = (1, 2, 3, 4)
 SMU_CONNECTIONS = {
@@ -46,7 +46,7 @@ SMU_CONNECTIONS = {
 }
 
 # Run settings: output directory, active channels, offline preview, and KXCI plots.
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\06-07-2026\03C6\R20um1\FE\frequency")
+SAVE_DIR = Path("data/2terminal/linear_voltage_sweep")
 SWEEP_CHANNEL = 2
 BIAS_CHANNEL = 1
 PREVIEW_ONLY = False  # True previews channel voltages without connecting or saving measurement data.
@@ -70,16 +70,16 @@ DEVICE_AREA_CM2 = (20e-4) ** 2
 # RG sets the LOWEST range autoranging may select; it does not fix the range.
 # Electrical and sampling parameters.
 PARAMS = {
-    "start": 0.0,
-    "stop": 1.0,
-    "step": 0.1,
-    "sweep_current_compliance": 1e-3,
-    "bias_voltage": 0.0,
-    "bias_current_compliance": 1e-3,
-    "sweep_current_range": "auto",
-    "bias_current_range": "auto",
-    "hold_time": 0.0,
-    "sweep_delay": 0.02,
+    "start": 0.0,  # Sweep start, V
+    "stop": 1.0,  # Sweep stop, V
+    "step": 0.1,  # Sweep step, V
+    "sweep_current_compliance": 1e-3,  # Sweep channel compliance, A
+    "bias_voltage": 0.0,  # Bias channel voltage, V
+    "bias_current_compliance": 1e-3,  # Bias channel compliance, A
+    "sweep_current_range": "auto",  # Sweep channel current range: "auto" or a fixed value, A
+    "bias_current_range": "auto",  # Bias channel current range: "auto" or a fixed value, A
+    "hold_time": 0.0,  # Hold time at the start value before the sweep, s
+    "sweep_delay": 0.02,  # Delay per sweep point, s
     # IT1=Fast/0.1 PLC, IT2=Normal/1 PLC, IT3=Quiet/10 PLC.
     # Custom example: "IT4, delay_factor, filter_factor, aperture_plc"
     "integration": "IT2",

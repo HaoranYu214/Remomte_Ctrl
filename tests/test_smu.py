@@ -25,14 +25,11 @@ from keithley4200.smu.routing import (
     restore_rpms_to_pulse,
 )
 from keithley4200.smu.system_mode import (
-    configure_measurement_list,
     estimate_smu_timeout_s,
     execute_and_wait,
     linear_sweep_point_count,
     resolve_smu_timeout_s,
-    validate_linear_sweep,
 )
-from keithley4200.smu.user_mode import source_voltage
 from keithley4200.pmu.session import PMUSession
 from keithley4200.transport import Communications
 
@@ -284,17 +281,8 @@ class SmuSystemModeTests(unittest.TestCase):
         self.assertNotIn("RP PMU1-1, 0", fake.commands)
         self.assertNotIn("RP PMU1-2, 0", fake.commands)
 
-    def test_sweep_point_limit_is_checked_before_hardware(self):
+    def test_linear_point_count_matches_manual_formula(self):
         self.assertEqual(linear_sweep_point_count(0, 1, 0.1), 11)
-        with self.assertRaisesRegex(ValueError, "1024"):
-            validate_linear_sweep(0, 2, 0.001)
-
-    def test_measurement_names_allow_only_documented_suffix_extension(self):
-        fake = FakeKxci()
-        configure_measurement_list(fake, ("ABCDEF", "ABCDEFT"))
-        self.assertIn("LI 'ABCDEF', 'ABCDEFT'", fake.commands)
-        with self.assertRaisesRegex(ValueError, "T/S suffix"):
-            configure_measurement_list(fake, ("ABCDEFG",))
 
 
 class SmuDataTests(unittest.TestCase):
@@ -447,19 +435,6 @@ class SmuPlotTests(unittest.TestCase):
             )
             self.assertGreater(jv_path.stat().st_size, 0)
             self.assertGreater(log_path.stat().st_size, 0)
-
-
-class SmuUserModeTests(unittest.TestCase):
-    def test_source_voltage_checks_kxci_error_queue(self):
-        fake = FakeKxci()
-        source_voltage(fake, 1, 0.1, 1e-3, range_code=0)
-        self.assertEqual(fake.commands, ["DV1, 0, 0.1, 0.001", ":ERROR:LAST:GET"])
-
-    def test_fractional_range_code_is_rejected_instead_of_truncated(self):
-        fake = FakeKxci()
-        with self.assertRaisesRegex(ValueError, "integer"):
-            source_voltage(fake, 1, 0.1, 1e-3, range_code=1.5)
-        self.assertEqual(fake.commands, [])
 
 
 class SharedTransportTests(unittest.TestCase):

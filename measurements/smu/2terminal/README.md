@@ -4,6 +4,8 @@
 
 ## English
 
+`segmented_voltage_sweep.py` exposes `SAVE_PLOTS=True` and `run_test(save_plots=False)` to disable per-run PNGs without removing workbook data or PlotData. This is independent of KXCI_PLOT, which controls the instrument display. Standalone behavior stays unchanged by default.
+
 [example.py](example.py) starts with CH1 sweeping voltage and CH2 holding 0 V. It reads both voltages and currents, with statuses. Terminal roles are generic and follow your wiring.
 
 ### Build a test
@@ -46,6 +48,8 @@ VL takes physical channel, then 1=master or 0=subordinate. A multi-list extensio
 
 DM2 is list display, DM1 is graph display; this choice is independent of VL. PREVIEW_ONLY is an offline command preview. KXCI_PLOT is a separate acquisition-time option.
 
+The segmented_voltage_sweep entry numbers programmed segments (1, 2, 3, ...) and adds scan-direction arrows to its saved linear/log J-V PNGs. Numbers follow TURNING_POINTS, including intermediate zero crossings; each segment has its own color, shared by its number and longer direction arrow. Small markers keep overlapping curves readable. This does not alter KXCI window plotting.
+
 ### Existing recipes
 
 - [linear_voltage_sweep.py](linear_voltage_sweep.py): linear voltage path.
@@ -59,6 +63,8 @@ KXCI_PLOT=True selects sweep voltage as X and the two currents as Y axes. Readba
 The fixed-bias channel has its own bias_voltage, bias_current_compliance and bias_current_range. Current density uses DEVICE_AREA_CM2. See [EXPERIMENTS.md](EXPERIMENTS.md) for recipe details and the [manual reference](../../../reference/manuals/PARAMETER_LIMITS.md) for documented limits.
 
 ## 中文
+
+`segmented_voltage_sweep.py` 提供前部 `SAVE_PLOTS=True` 和调用参数 `run_test(save_plots=False)`，可关闭单次 PNG，Excel 原始数据与 PlotData 仍保存。它与控制仪器显示的 KXCI_PLOT 独立，默认保持原有独立测试出图行为。
 
 [example.py](example.py) 默认 CH1 扫电压、CH2 固定 0 V，读取两端电压、电流及状态。端子不绑定器件名称，用途由接线决定。
 
@@ -101,6 +107,8 @@ HT 是首点保持，DT 是每点输出后的等待，IT1/2/3 对应 0.1/1/10 PL
 VL 先指定物理通道，再用 1=主列表、0=从列表。扩展多列表时应在 Python 校验等长且逐点对应：[0, .5, 1] 和 [0, .1, .2] 共三个联合测点。VC 固定端不需要列表。Clarius 会对齐从列表长度，但 KXCI 未明确不等长行为，因此不依赖自动补齐或截断。示例注释说明扩展方法，并未提供完整多列表开关，还需调整通道定义、预览并实机验证。
 
 DM2 是列表显示，DM1 是图形显示，与 VL 扫描方式独立。PREVIEW_ONLY 是离线指令预览，KXCI_PLOT 是实测时的另一项设置。
+
+segmented_voltage_sweep 保存的线性/对数 J-V PNG 会标出扫描段编号（1、2、3……）及方向箭头。编号按 TURNING_POINTS 排列，中间经过零点也按设定分段；各段分别着色，编号与加长方向箭头跟随段颜色，数据点缩小；箭头中心与编号引线落点对齐。此标注不改变 KXCI 窗口绘图。
 
 ### 已有实验
 

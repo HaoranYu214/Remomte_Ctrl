@@ -3,15 +3,14 @@
 
 # Start here: one NLS test; edit PARAMS, INST, CH1/CH2, SEGARB_OPTIONS and SAVE_DIR.
 # Flow: PREVIEW_ONLY at the file entry point -> waveform construction -> PMU session -> run_nls_switch_test acquisition/save.
-# run_nls_switch_test accepts an existing query connection and params; NLS_1C_switch_list.py handles batch runs.
+# run_nls_switch_test accepts an existing query connection and params; NLS_1C_switch_map.py handles batch runs.
 
 """NLS switch test helpers and standalone entrypoint."""
 
 from pathlib import Path
+import math
 import sys
 
-import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 
 REPO_ROOT = next(
@@ -26,8 +25,8 @@ for path in (SRC_ROOT, REPO_ROOT):
 from keithley4200.pmu.preview import preview_sequence_configs
 from keithley4200.output import measurement_name, reserve_output_stem, voltage_tag, time_tag, saved_at
 from keithley4200.output import set_workbook_author
-from keithley4200.pmu.data_processing import calculate_polarization, read_both_channels
-from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs
+from keithley4200.pmu.data_processing import read_both_channels
+from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs, validate_segment_arb_configs
 from keithley4200.pmu.session import PMUSession
 from keithley4200.pmu.timing import nls_padding_time
 
@@ -38,35 +37,52 @@ SEGARB_OPTIONS = {
     "LOAD_RESISTANCE": 1e3,
     "ENABLE_LLEC": False,
 }
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 PARAMS = dict(
 
-    Vsquare=1,
+    Vsquare=-1,  # Signed disturb voltage relative to offset; opposite to Vp.
+    Protocol="back_switch",  # "back_switch" or "remaining_read", see README
 
 
 
-    offset=0,
-    Vp=5,
-    Rt_p=2.5e-4,
-    Delaytime=5e-4,
-    Rt_s=1e-7,
-    TotalDelay=0.11,
-    Dwell=1e-6,
-    Irange1=1e-4,
-    Irange2=1e-4,
-    MeasureSquare=False,
-    area_cm2=(20*1e-4)**2*3.14,
+    offset=0,  # DC offset added to the whole waveform, V
+    Vp=5,  # Peak voltage relative to offset, V
+    Rt_p=2.5e-4,  # Ramp time of the triangular preset/read pulses (0 -> peak), s
+    Delaytime=5e-4,  # Wait between pulses, s
+    Rt_s=1e-7,  # Rise/fall time of the square disturb pulse, s
+    TotalDelay=0.11,  # Preset fall end -> first read rise start; includes disturb (s).
+    Dwell=1e-6,  # Plateau time of the square disturb pulse, s
+    Irange1=1e-4,  # CH1 current measurement range, A (not compliance)
+    Irange2=1e-4,  # CH2 current measurement range, A (not compliance)
+    MeasureSquare=False,  # False: the square segment is not sampled (still applied)
+    area_cm2=(20*1e-4)**2*3.14,  # Electrode area, cm², for current/polarization density
 
     
 )
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\Jingtian\2025-12-14\BTO\Device3")
+SAVE_DIR = Path("data/programmed/NLS_1C_switch")
 PREVIEW_ONLY = True
+SAVE_POINT_ANALYSIS = False  # Save an extra processed workbook and I-V/P-V PNGs per point.
 
 
 # Build both NLS program/read waveforms and acquisition windows without connecting to hardware.
 def make_nls_seq_configs(ch1, ch2, params):
-    """Build the NLS sequence with a fixed preset-to-read interval."""
+    """Build back-switch reads; missing Protocol preserves the legacy waveform.
+
+    back_switch: preset and both reads use Vp; disturb uses signed Vsquare
+    of the opposite polarity. TotalDelay fixes preset end to first read start,
+    using the legacy padding rule. Delaytime sets the baseline waits and read gap.
+    Saved runs without TotalDelay retain their fixed PresetDelay/ReadDelay timing.
+    Holds may be exactly zero (omitted); nonzero segments obey PMU validation.
+    Legacy remaining-read files use -Vp preset and TotalDelay compensation.
+    """
+    if ch1 == ch2:
+        raise ValueError("Select two distinct PMU channels.")
+    for name in ("Rt_p", "Rt_s", "Dwell", "area_cm2"):
+        if not math.isfinite(params[name]) or params[name] <= 0:
+            raise ValueError(f"{name} must be finite and positive.")
+    if not all(math.isfinite(params[name]) for name in ("Vp", "Vsquare", "offset")):
+        raise ValueError("NLS voltage settings must be finite.")
     measure_square = params.get("MeasureSquare", True)
     offset = params["offset"]
     vp = params["Vp"]
@@ -75,12 +91,25 @@ def make_nls_seq_configs(ch1, ch2, params):
     vsquare = params["Vsquare"]
     rt_s = params["Rt_s"]
     dwell = params["Dwell"]
+    protocol = params.get("Protocol", "remaining_read")
+    if protocol not in ("back_switch", "remaining_read"):
+        raise ValueError("Unknown NLS Protocol.")
+    back_switch = protocol == "back_switch"
+    if back_switch:
+        if vp == 0 or vp * vsquare > 0:
+            raise ValueError("Back-switch NLS requires nonzero Vp and opposite-polarity Vsquare (or zero control).")
+        if "TotalDelay" in params and any(k in params for k in ("PresetDelay", "ReadDelay")):
+            raise ValueError("Choose TotalDelay or PresetDelay/ReadDelay, not both.")
+        for name in (("Delaytime",) if "TotalDelay" in params else ("PresetDelay", "ReadDelay", "Delaytime")):
+            if not math.isfinite(params[name]) or params[name] < 0:
+                raise ValueError(f"{name} must be finite and nonnegative.")
+    preset = vp if back_switch else -vp
 
     start_voltages = [
         0,
         0,
         offset,
-        -vp + offset,
+        preset + offset,
         offset,
         offset,
         vsquare + offset,
@@ -95,7 +124,7 @@ def make_nls_seq_configs(ch1, ch2, params):
     stop_voltages = [
         0,
         offset,
-        -vp + offset,
+        preset + offset,
         offset,
         offset,
         vsquare + offset,
@@ -142,13 +171,22 @@ def make_nls_seq_configs(ch1, ch2, params):
         2,
     ]
 
-    padding = nls_padding_time(params)
+    if back_switch and "TotalDelay" not in params:
+        time_values[4] = params["PresetDelay"]
+        time_values[8] = params["ReadDelay"]
+    padding = nls_padding_time(params) if "TotalDelay" in params else 0
     if padding:
         start_voltages.insert(9, offset)
         stop_voltages.insert(9, offset)
         time_values.insert(9, padding)
         meas_types.insert(9, 0)
 
+    # Zero baseline waits are omitted on both channels; edge durations stay positive.
+    keep = [i for i, duration in enumerate(time_values) if duration != 0]
+    start_voltages, stop_voltages, time_values, meas_types = (
+        [values[i] for i in keep]
+        for values in (start_voltages, stop_voltages, time_values, meas_types)
+    )
     ch1_config = (1, start_voltages, stop_voltages, time_values, meas_types)
     ch2_config = (
         1,
@@ -157,7 +195,9 @@ def make_nls_seq_configs(ch1, ch2, params):
         time_values,
         meas_types,
     )
-    return {ch1: [ch1_config], ch2: [ch2_config]}
+    configs = {ch1: [ch1_config], ch2: [ch2_config]}
+    validate_segment_arb_configs(configs)
+    return configs
 
 
 # Preview both NLS channels from params offline; save an image if output_path is supplied.
@@ -172,6 +212,18 @@ def preview_nls_waveform(params, output_path=None, *, ch1=1, ch2=2):
     )
 
 
+def nls_timing_metadata(params):
+    """Describe the commanded waits; retain historical fixed-read-delay files."""
+    if "TotalDelay" in params:
+        padding = nls_padding_time(params)
+        return dict(PaddingDelay=padding, PresetToReadTime=params["TotalDelay"],
+                    ActualPresetDelay=params["Delaytime"],
+                    ActualReadDelay=params["Delaytime"] + padding)
+    elapsed = params["PresetDelay"] + 2*params["Rt_s"] + params["Dwell"] + params["ReadDelay"]
+    return dict(PaddingDelay=0, PresetToReadTime=elapsed,
+                ActualPresetDelay=params["PresetDelay"], ActualReadDelay=params["ReadDelay"])
+
+
 # Build a parameter table from this run's settings and instrument options without acquiring data.
 def build_params_table(params, segarb_options):
     """Return NLS parameters and common PMU options as a two-column table."""
@@ -180,7 +232,7 @@ def build_params_table(params, segarb_options):
         {"name": name, "value": repr(value)}
         for name, value in segarb_options.items()
     )
-    rows.append({"name": "PaddingDelay", "value": repr(nls_padding_time(params))})
+    rows.extend({"name": name, "value": repr(value)} for name, value in nls_timing_metadata(params).items())
     rows.append({"name": "saved_at", "value": saved_at()})
     return pd.DataFrame(rows)
 
@@ -195,6 +247,7 @@ def run_nls_switch_test(
     fname_prefix=None,
     *,
     segarb_options=None,
+    save_point_analysis=False,
 ):
     """Run one NLS switch measurement and save raw and processed outputs."""
     seq_configs = make_nls_seq_configs(ch1, ch2, params)
@@ -207,6 +260,8 @@ def run_nls_switch_test(
         fname_prefix = measurement_name(
             "NLS", params["Vsquare"], "tw" + time_tag(params["Dwell"]),
             "Vr" + voltage_tag(params["Vp"]), "tr" + time_tag(params["Rt_p"]),
+            ("rd" + time_tag(params["ReadDelay"]) if "TotalDelay" not in params
+             else "td" + time_tag(params["TotalDelay"])),
         )
     fname_base = reserve_output_stem(save_dir, fname_prefix)
 
@@ -227,98 +282,19 @@ def run_nls_switch_test(
     if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
         raise ValueError("NLS switch returned empty channel data.")
 
-    result = {"df_ch1": df_ch1, "df_ch2": df_ch2, "success": True}
-    excel_path = f"{fname_base}.xlsx"
-
-    if params["MeasureSquare"]:
-        with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
-            set_workbook_author(writer.book)
-            df_ch1.to_excel(writer, sheet_name="Raw_CH1", index=False)
-            df_ch2.to_excel(writer, sheet_name="Raw_CH2", index=False)
-            build_params_table(params, segarb_options).to_excel(
-                writer,
-                sheet_name="Parameters",
-                index=False,
-            )
-
-        fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
-        for axis, df, channel, title in (
-            (axes[0], df_ch1, ch1, "CH1 Waveform"),
-            (axes[1], df_ch2, ch2, "CH2 Waveform"),
-        ):
-            time = df[f"Timestamp {channel}"]
-            voltage = df[f"Voltage {channel}"]
-            current = df[f"Current {channel}"]
-            axis_current = axis.twinx()
-            axis.plot(time, voltage, "b-", linewidth=0.8)
-            axis_current.plot(time, current * 1e6, "r-", linewidth=0.8)
-            axis.set_ylabel("Voltage (V)", color="b")
-            axis_current.set_ylabel("Current (uA)", color="r")
-            axis.set_title(title)
-            axis.grid(alpha=0.3)
-        axes[1].set_xlabel("Time (s)")
-        fig.suptitle("NLS Switch - Waveform Check", fontsize=14)
-        fig.tight_layout()
-        fig.savefig(f"{fname_base}_waveform.png", dpi=300)
-        plt.close(fig)
-        return result
-
-    area_cm2 = params.get("area_cm2", 1.0)
-
-    # Subtract and integrate two read-current groups for one channel; return time, voltage, differential current and polarization.
-    def process_channel(df, channel):
-        voltage = df[f"Voltage {channel}"].values
-        current = df[f"Current {channel}"].values
-        total_points = len(voltage)
-        seg_pts = total_points // 4
-
-        current_first = current[: 2 * seg_pts]
-        current_second = current[2 * seg_pts : 4 * seg_pts]
-        voltage_first = voltage[: 2 * seg_pts]
-
-        min_len = min(len(current_first), len(current_second))
-        diff_current = current_first[:min_len] - current_second[:min_len]
-        diff_voltage = voltage_first[:min_len]
-        time_step = params["Rt_p"] * 4 / total_points
-        diff_time = np.arange(1, min_len + 1) * time_step
-        polarization = calculate_polarization(diff_current, diff_time, area_cm2)
-        return pd.DataFrame(
-            {
-                "Time": diff_time,
-                "Voltage": diff_voltage,
-                "DiffCurrent": diff_current,
-                "Polarization": polarization,
-            }
-        )
-
-    df_vp_ch1 = process_channel(df_ch1, ch1)
-    df_vp_ch2 = process_channel(df_ch2, ch2)
-    result["df_vp_ch1"] = df_vp_ch1
-    result["df_vp_ch2"] = df_vp_ch2
-
+    # Checkpoint raw samples before analysis, so processing failures cannot lose a run.
+    from measurements.pmu.programmed.NLS_1C_switch_data import process_saved_nls, segment_windows
+    excel_path = Path(f"{fname_base}.xlsx")
     with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
         set_workbook_author(writer.book)
         df_ch1.to_excel(writer, sheet_name="Raw_CH1", index=False)
         df_ch2.to_excel(writer, sheet_name="Raw_CH2", index=False)
-        df_vp_ch1.to_excel(writer, sheet_name="VP_CH1", index=False)
-        df_vp_ch2.to_excel(writer, sheet_name="VP_CH2", index=False)
-        build_params_table(params, segarb_options).to_excel(
-            writer,
-            sheet_name="Parameters",
-            index=False,
-        )
-
-    fig, axis = plt.subplots(figsize=(6, 5))
-    axis.plot(df_vp_ch2["Voltage"], df_vp_ch2["Polarization"], "r-", linewidth=1)
-    axis.set_xlabel("Voltage (V)")
-    axis.set_ylabel("Polarization (uC/cm^2)")
-    axis.set_title("CH2 V-P (Tri1 - Tri2)")
-    axis.grid(alpha=0.3)
-
-    fig.suptitle("NLS Switch - Differential Polarization", fontsize=14)
-    fig.tight_layout()
-    fig.savefig(f"{fname_base}_vp.png", dpi=300)
-    plt.close(fig)
+        table = build_params_table(params, segarb_options)
+        table.loc[len(table)] = ["channels", repr((ch1, ch2))]
+        table.to_excel(writer, sheet_name="Parameters", index=False)
+        segment_windows(seq_configs[ch1][0]).to_excel(writer, sheet_name="MeasuredSegments", index=False)
+    result = process_saved_nls(excel_path, save_outputs=save_point_analysis)
+    result.update(df_ch1=df_ch1, df_ch2=df_ch2, success=True, raw_path=excel_path)
     return result
 
 
@@ -335,4 +311,5 @@ if __name__ == "__main__":
                 PARAMS,
                 SAVE_DIR,
                 segarb_options=SEGARB_OPTIONS,
+                save_point_analysis=SAVE_POINT_ANALYSIS,
             )

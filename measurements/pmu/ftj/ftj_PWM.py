@@ -45,12 +45,14 @@ from keithley4200.pmu.pmu_tests import (
     validate_segment_arb_configs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.pmu.ftj_density import validate_area, with_current_density
+from keithley4200.pmu.ftj_plotting import save_pwm_plots
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\06-07-2026\03C6\L40um6\PWM")
+SAVE_DIR = Path("data/ftj/ftj_PWM")
 FILE_STEM = "PWM"
 
 CURRENT_RANGES = {CH1: 1e-4, CH2: 1e-4}
@@ -63,21 +65,22 @@ SEGARB_OPTIONS = {
 }
 
 params = {
+    "area_cm2": 3.1416 * (15e-4)**2,  # Area, cm²; circular electrode, radius 15 µm (diameter 30 µm).
     # Voltage held before/after every write and read pulse.
     "base_v": 0.0,
-    "write_positive_v": 2,
-    "write_negative_v": -6,
-    "read_v": -1,
-    "write_base_dwell": 1e-6,
-    "width_multipliers": [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000],
-    "repeat_count": 5,
-    "read_dwell": 5e-5,
-    "write_positive_trf": 1e-6,
-    "write_negative_trf": 1e-6,
-    "read_trf": 1e-5,
-    "write_positive_idle": 0.5,
-    "write_negative_idle": 0.5,
-    "read_idle": 1e-3,
+    "write_positive_v": 2,  # Positive write voltage, V
+    "write_negative_v": -6,  # Negative write voltage, V
+    "read_v": -1,  # Read voltage, V
+    "write_base_dwell": 1e-6,  # Base write width, s
+    "width_multipliers": [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000],  # Write widths = write_base_dwell × each multiplier
+    "repeat_count": 5,  # Repeats per width
+    "read_dwell": 5e-5,  # Read plateau time, s
+    "write_positive_trf": 1e-6,  # Positive write rise/fall time, s
+    "write_negative_trf": 1e-6,  # Negative write rise/fall time, s
+    "read_trf": 1e-5,  # Read rise/fall time, s
+    "write_positive_idle": 0.5,  # 0 V wait after a positive write, s
+    "write_negative_idle": 0.5,  # 0 V wait after a negative write, s
+    "read_idle": 1e-3,  # 0 V wait after the read pulse, s
 }
 
 
@@ -454,7 +457,7 @@ def build_readback_table(df_ch1, df_ch2, *, channels=None, parameters=None, wave
     pwm_df["ReadVoltageDiff"] = pwm_df["ReadVoltageI1"] - pwm_df["ReadVoltageI2"]
     pwm_df["ResistanceI1"] = pwm_df["ReadVoltageI1"] / pwm_df["CurrentI1"].replace(0, pd.NA)
     pwm_df["ResistanceI2"] = pwm_df["ReadVoltageDiff"] / (-pwm_df["CurrentI2"]).replace(0, pd.NA)
-    return pwm_df
+    return with_current_density(pwm_df, parameters)
 
 
 # Merge params_override and execute a pulse-width sweep at fixed program voltage with readback.
@@ -472,9 +475,12 @@ def run_test(
     preview_only=None,
     save_waveform_preview=None,
     segarb_options=None,
+    plot_channel=None,
+    show_plot=False,
 ):
     """Run the FTJ PWM width sweep and optionally save data."""
     parameters = merge_parameters(params, params_override)
+    validate_area(parameters)
     channels = tuple(channels) if channels is not None else (CH1, CH2)
     ch1, ch2 = channels
     current_ranges = dict(current_ranges) if current_ranges is not None else dict(zip(channels, (CURRENT_RANGES[CH1], CURRENT_RANGES[CH2])))
@@ -503,9 +509,13 @@ def run_test(
         df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
         power_off_outputs(query, (ch1, ch2))
 
+    df_ch1 = with_current_density(df_ch1, parameters)
+    df_ch2 = with_current_density(df_ch2, parameters)
+
     pwm_df = build_readback_table(df_ch1, df_ch2, channels=channels, parameters=parameters, waveform=waveform)
     waveform_df = build_waveform_trace_table(channels=channels, parameters=parameters, waveform=waveform)
     output_path = None
+    plot_paths = {}
     preview_path = None
     if save_results:
         save_dir.mkdir(parents=True, exist_ok=True)
@@ -536,6 +546,10 @@ def run_test(
             waveform_df.to_excel(writer, sheet_name="Waveform", index=False)
             params_df.to_excel(writer, sheet_name="Parameters", index=False)
 
+        plot_paths = save_pwm_plots(
+            pwm_df, output_stem, parameters,
+            channels=channels, channel=plot_channel, show=show_plot)
+
         if save_waveform_preview:
             preview_path = Path(f"{output_stem}_waveform.png")
             preview_waveform(preview_path, channels=channels, parameters=parameters, waveform=waveform)
@@ -546,6 +560,7 @@ def run_test(
         "pwm_df": pwm_df,
         "waveform_df": waveform_df,
         "output_path": output_path,
+        "plot_paths": plot_paths,
         "preview_path": preview_path,
     }
     result.update(params=dict(parameters), accepted_current_ranges={})

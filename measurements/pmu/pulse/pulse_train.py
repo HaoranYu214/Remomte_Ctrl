@@ -36,6 +36,7 @@ from keithley4200.pmu.pmu_tests import (
     power_off_outputs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.smu.common import clear_kxci_error, raise_for_kxci_error
 
 
 # Configure and execute two-channel pulse trains through the existing connection; main reads and saves data.
@@ -54,6 +55,7 @@ def run_dual_channel_pulse_train(query, ch1, ch2, parameters, mode="D"):
         f"mode {mode_number}: {mode_names[mode_number]}"
     )
 
+    clear_kxci_error(query)  # Commands return ACK even on error; check once before EXECUTE.
     query(":PMU:INIT 0")
     query(f":PMU:RPM:CONFIGURE PMU1-{ch1}, 0")
     query(f":PMU:RPM:CONFIGURE PMU1-{ch2}, 0")
@@ -104,45 +106,47 @@ def run_dual_channel_pulse_train(query, ch1, ch2, parameters, mode="D"):
     query(f":PMU:PULSE:BURST:COUNT {parameters['PULSE_COUNT']}")
     query(f":PMU:OUTPUT:STATE {ch1}, 1")
     query(f":PMU:OUTPUT:STATE {ch2}, 1")
+    raise_for_kxci_error(query, context="PMU pulse setup")
     query(":PMU:EXECUTE")
 
     while int(query(":PMU:TEST:STATUS?")) != 0:
         time.sleep(0.3)
 
 params = dict(
-    CH1_BASE=0.0,
-    CH1_AMPLITUDE=-2,
-    CH1_PERIOD=2000e-6,
-    CH1_WIDTH=800e-6,
-    CH1_RISE=50e-6,
-    CH1_FALL=50e-6,
-    CH1_DELAY=50e-6,
-    CH1_RANGE=1e-3,
-    CH2_BASE=0.0,
-    CH2_AMPLITUDE=0.2,
-    CH2_PERIOD=2000e-6,
-    CH2_WIDTH=800e-6,
-    CH2_RISE=50e-6,
-    CH2_FALL=50e-6,
-    CH2_DELAY=1050e-6,
-    CH2_RANGE=1e-4,
-    PULSE_COUNT=100,
-    ACQUIRE_HIGH=True,
-    ACQUIRE_LOW=False,
-    MEASURE_START_D=0.6,
-    MEASURE_STOP_D=0.8,
-    MEASURE_START_W=0.2,
-    MEASURE_STOP_W=0.2,
-    ENABLE_LOAD_CONFIG=True,
-    LOAD_RESISTANCE=1e6,
-    ENABLE_LLEC=False,
-    ENABLE_CONNECTION_COMP=False,
-    CURRENT_EPS=1e-12,
-    RES_MIN=1.0,
-    RES_MAX=1e15,
+    CH1_BASE=0.0,  # CH1 base voltage, V
+    CH1_AMPLITUDE=-2,  # CH1 pulse amplitude, V
+    CH1_PERIOD=2000e-6,  # CH1 period, s
+    CH1_WIDTH=800e-6,  # CH1 pulse width, s
+    CH1_RISE=50e-6,  # CH1 rise time, s
+    CH1_FALL=50e-6,  # CH1 fall time, s
+    CH1_DELAY=50e-6,  # CH1 delay from period start to the pulse, s
+    CH1_RANGE=1e-3,  # CH1 current measurement range, A (not compliance)
+    CH2_BASE=0.0,  # CH2 base voltage, V
+    CH2_AMPLITUDE=0.2,  # CH2 pulse amplitude, V
+    CH2_PERIOD=2000e-6,  # CH2 period, s
+    CH2_WIDTH=800e-6,  # CH2 pulse width, s
+    CH2_RISE=50e-6,  # CH2 rise time, s
+    CH2_FALL=50e-6,  # CH2 fall time, s
+    CH2_DELAY=1050e-6,  # CH2 delay from period start to the pulse, s
+    CH2_RANGE=1e-4,  # CH2 current measurement range, A (not compliance)
+    PULSE_COUNT=100,  # Number of pulses
+    ACQUIRE_HIGH=True,  # Return data at the pulse high level
+    ACQUIRE_LOW=False,  # Return data at the base level
+    MEASURE_START_D=0.6,  # Spot-mode window start (fraction of the pulse top, 0–1)
+    MEASURE_STOP_D=0.8,  # Spot-mode window end (fraction of the pulse top, 0–1)
+    MEASURE_START_W=0.2,  # Waveform mode: extra fraction sampled before the pulse (0–1)
+    MEASURE_STOP_W=0.2,  # Waveform mode: extra fraction sampled after the pulse (0–1)
+    ENABLE_LOAD_CONFIG=True,  # True sends LOAD_RESISTANCE
+    LOAD_RESISTANCE=1e6,  # Load resistance setting, Ω
+    ENABLE_LLEC=False,  # Load-line effect compensation (LLEC)
+    ENABLE_CONNECTION_COMP=False,  # Connection compensation
+    CURRENT_EPS=1e-12,  # Resistance is not computed when |I| is below this, A
+    RES_MIN=1.0,  # Lower valid resistance, Ω; values outside the range are left empty
+    RES_MAX=1e15,  # Upper valid resistance, Ω; values outside the range are left empty
 )
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
+SAVE_DIR = Path("data/pulse/pulse_train")  # Output folder
 CH1, CH2 = 1, 2
 TEST_MODE = 1
 RESISTANCE_SCALE = "linear"
@@ -182,7 +186,7 @@ def main():
             res_max=params.get("RES_MAX", 1e15),
         )
 
-        save_dir = Path(r"C:\Users\P317151\Documents\data\FTJ\Refined")
+        save_dir = SAVE_DIR
         save_dir.mkdir(parents=True, exist_ok=True)
         fname_base = reserve_output_stem(save_dir, measurement_name(
             "PulseTrain", params["CH1_AMPLITUDE"], "tw" + time_tag(params["CH1_WIDTH"]),

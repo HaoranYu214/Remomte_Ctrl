@@ -16,7 +16,7 @@ from keithley4200.tools.dry_run import DryRunSession
 import matplotlib
 matplotlib.use('Agg')
 
-FTJ_NAMES = ('RV1', 'RV2', 'PWM', 'MRD', 'Identical_V1', 'Identical_V2', 'ISPP_V1', 'ISPP_V2')
+FTJ_NAMES = ('RV', 'RV_stepwise', 'PWM', 'MRD', 'Identical_V1', 'Identical_V2', 'ISPP_V1', 'ISPP_V2')
 
 
 class FlatMeasurementApiTests(unittest.TestCase):

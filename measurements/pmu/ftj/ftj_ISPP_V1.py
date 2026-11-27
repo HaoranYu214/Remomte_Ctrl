@@ -31,13 +31,14 @@ from keithley4200.pmu.pmu_tests import (
     validate_segment_arb_configs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.pmu.ftj_density import validate_area, with_current_density
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 from keithley4200.pmu.preview import preview_sequence_configs
 
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\07-07-2026\FTJ")
+SAVE_DIR = Path("data/ftj/ftj_ISPP_V1")
 FILE_STEM = "ISPP1"
 
 CURRENT_RANGES = {CH1: 1e-5, CH2: 1e-5}
@@ -50,21 +51,22 @@ SEGARB_OPTIONS = {
 }
 
 params = {
+    "area_cm2": 3.141592653589793 * (15e-4 / 2)**2,  # Circular electrode, DIAMETER 15 um; area in cm^2.
     # Voltage held during pre-delay and after every write/read pulse.
     "base_v": 0.0,
-    "read_v": 0.1,
-    "positive_start_v": 0.5,
-    "positive_stop_v": 2.0,
-    "positive_steps": 15,
-    "negative_start_v": -0.5,
-    "negative_stop_v": -2.0,
-    "negative_steps": 15,
-    "write_dwell": 1e-6,
-    "read_dwell": 1e-5,
-    "pre_delay": 1e-3,
-    "rise_time": 2e-7,
-    "fall_time": 2e-7,
-    "idle_time": 0.1,
+    "read_v": 0.1,  # Read voltage, V
+    "positive_start_v": 0.5,  # Positive ISPP start voltage, V
+    "positive_stop_v": 2.0,  # Positive ISPP stop voltage, V
+    "positive_steps": 15,  # Positive ISPP steps
+    "negative_start_v": -0.5,  # Negative ISPP start voltage, V
+    "negative_stop_v": -2.0,  # Negative ISPP stop voltage, V
+    "negative_steps": 15,  # Negative ISPP steps
+    "write_dwell": 1e-6,  # Write plateau time, s
+    "read_dwell": 1e-5,  # Read plateau time, s
+    "pre_delay": 1e-3,  # 0 V wait before each pulse, s
+    "rise_time": 2e-7,  # Rise time, s
+    "fall_time": 2e-7,  # Fall time, s
+    "idle_time": 0.1,  # 0 V wait after each pulse, s
 }
 
 READ_SEQ_ID = 1
@@ -248,6 +250,7 @@ def run_test(
     segarb_options=None,
 ):
     parameters = merge_parameters(params, params_override)
+    validate_area(parameters)
     channels = tuple(channels) if channels is not None else (CH1, CH2)
     ch1, ch2 = channels
     current_ranges = dict(current_ranges) if current_ranges is not None else dict(zip(channels, (CURRENT_RANGES[CH1], CURRENT_RANGES[CH2])))
@@ -273,6 +276,9 @@ def run_test(
         )
         df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
         power_off_outputs(query, (ch1, ch2))
+
+    df_ch1 = with_current_density(df_ch1, parameters)
+    df_ch2 = with_current_density(df_ch2, parameters)
 
     if df_ch1 is None and df_ch2 is None:
         raise ValueError("No data returned from the FTJ ISPP V1 run.")

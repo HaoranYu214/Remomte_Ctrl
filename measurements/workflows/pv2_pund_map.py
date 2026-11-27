@@ -38,11 +38,12 @@ from measurements.pmu.fe_cap import PUND_tri, PV2
 # USER CONFIGURATION
 # =============================================================================
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 
 RUN_PV2 = True
 RUN_PUND_TRI = True
+ENABLE_PREPOST = False  # False: zero PV2 conditioning / PUND Preset amplitude; keep timing.
 STOP_ON_ERROR = False
 SETTLE_TIME_S = 0.5
 
@@ -53,44 +54,48 @@ SEGARB_OPTIONS = {
     "ENABLE_LLEC": False,
 }
 
-SAVE_ROOT = Path(r"C:\Users\P317151\Documents\data\10-09-2026\04A1_2700_1200_300\L20_2\Delay_map")
+SAVE_ROOT = Path("data/workflows/pv2_pund_map")
 SAVE_DIRS = {
     "PV2": SAVE_ROOT / "PV2",
     "PUND_tri": SAVE_ROOT / "PUND_tri",
 }
 # One physical device is used for every point and both test types.
-DEVICE_AREA_CM2 = (20e-4) ** 2
-# DEVICE_AREA_CM2 = (10*1e-4)**2*3.14
+# DEVICE_AREA_CM2 = (10e-4) ** 2
+DEVICE_AREA_CM2 = (15*1e-4)**2*3.14
 
 # Complete non-map parameters. Every map point starts from a fresh copy of
 # these dictionaries; only Vp, rise_time, and delay_time are then overridden.
 PV2_BASE_PARAMS = {
-    "rise_time": 2.5e-5,
+    "enable_prepost": ENABLE_PREPOST,
+    "rise_time": 2.5e-4,
     "delay_time": 1e-3,
     "Vp": 4.5,
-    "offset": 0,
+    "offset": -0.5,
     "area_cm2": DEVICE_AREA_CM2,
-    "Irange1": 1e-4,
-    "Irange2": 1e-4,
+    "Irange1": 0.001,
+    "Irange2": 0.0001,
 }
 PUND_BASE_PARAMS = {
-    "rise_time": 2.5e-5,
-    "delay_time": 1e-3,
-    "offset_ramp_time": 1e-4,
-    "Vp": 4.5,
-    "offset": 0,
-    "area_cm2": DEVICE_AREA_CM2,
-    "Irange1": 1e-5,
-    "Irange2": 1e-6,
+    "enable_prepost": ENABLE_PREPOST,  # False: preconditioning/preset pulses get zero amplitude, timing is kept
+    "rise_time": 2.5e-4,  # Ramp time from offset to the peak, s
+    "delay_time": 1e-3,  # Wait at offset between pulses, s
+    "offset_ramp_time": 1e-4,  # Ramp time from 0 V to offset, s
+    "Vp": 4.5,  # Peak voltage relative to offset, V
+    "offset": -0.5,  # DC offset added to the whole waveform, V
+    "area_cm2": DEVICE_AREA_CM2,  # Electrode area, cm², for current/polarization density
+    "Irange1": 0.001,  # CH1 current measurement range, A (not compliance)
+    "Irange2": 0.0001,  # CH2 current measurement range, A (not compliance)
 }
 
 # Cartesian map axes.
-VP_VALUES = [4.0]
+VP_VALUES = [5.0]
 # VP_VALUES = [2, 2.5, 3, 3.5, 4.0]
-FREQUENCY_VALUES_HZ = [10000]
-# FREQUENCY_VALUES_HZ = [500, 1000, 5000, 10000]
+# VP_VALUES = [5.0, 5.5, 6.0, 6.5, 7.0, 7.5]
+# FREQUENCY_VALUES_HZ = [1000]
+FREQUENCY_VALUES_HZ = [100, 500, 1000, 5000, 10000, 20000, 50000, 100000]
 # Use a short nonzero segment for the practical "no delay" case.
-DELAY_TIME_VALUES_S = [0.9, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6]
+DELAY_TIME_VALUES_S = [0.5, 1e-1, 1e-2, 1e-3, 1e-4]
+# DELAY_TIME_VALUES_S = [1e-3]
 
 
 
@@ -170,6 +175,7 @@ def run_one_test(
         "rise_time_s": effective_params["rise_time"],
         "delay_time_s": delay_time_s,
         "offset_V": effective_params["offset"],
+        "enable_prepost": effective_params.get("enable_prepost", module.params.get("enable_prepost", True)),
         "offset_ramp_time_s": effective_params.get("offset_ramp_time"),
         "area_cm2": effective_params["area_cm2"],
         "Irange1_A": effective_params["Irange1"],

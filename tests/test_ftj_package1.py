@@ -16,7 +16,7 @@ for path in (SRC_ROOT, REPO_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from keithley4200.smu.system_mode import build_segmented_voltage_path
+from keithley4200.smu.points import build_segmented_voltage_path
 
 
 PACKAGE_PATH = REPO_ROOT / "measurements" / "workflows" / "FEcap_package1.py"

@@ -44,7 +44,7 @@ as `1e-2` and `1e-1` A/cm² rather than their numerical log10 exponents.
 
 [segmented_voltage_sweep_Memristor.py](segmented_voltage_sweep_Memristor.py) changes the positive peak between cycles while using a fixed negative peak. POSITIVE_PEAK_STEP controls the change between peaks; SEGMENT_STEP controls sampling steps within each segment. The fully expanded list is limited to 4096 points per execution.
 
-Parameter source: [manual limits and mode reference (Chinese)](../../../reference/manuals/PARAMETER_LIMITS.md).
+Parameter source: [manual limits and mode reference](../../../reference/manuals/PARAMETER_LIMITS.md).
 
 ### IV endurance
 

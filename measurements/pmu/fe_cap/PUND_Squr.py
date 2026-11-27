@@ -28,26 +28,25 @@ for path in (SRC_ROOT, REPO_ROOT):
 from keithley4200.pmu.preview import preview_sequence_configs
 from keithley4200.output import measurement_name, reserve_output_stem, time_tag, saved_at
 from keithley4200.output import set_workbook_author
-from keithley4200.pmu.current_range import acquire_with_auto_current_range
-from keithley4200.pmu.data_processing import calculate_polarization, read_both_channels
-from keithley4200.pmu.pmu_tests import execute_segARB_test, power_off_outputs
+from keithley4200.pmu.current_range import acquire_two_channels_with_auto_range
+from keithley4200.pmu.data_processing import calculate_polarization
 from keithley4200.pmu.session import PMUSession
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 from keithley4200.parameter_defaults import remember_current_ranges
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 params = dict(
-    rise_time=1e-5,
-    dwell_time=1e-5,
-    delay_time=1e-5,
-    Vp=5,
-    offset=0,
+    rise_time=1e-5,  # Square-pulse rise/fall time, s
+    dwell_time=1e-5,  # Plateau time, s
+    delay_time=1e-5,  # Wait at offset between pulses, s
+    Vp=5,  # Peak voltage relative to offset, V
+    offset=0,  # DC offset added to the whole waveform, V
     # area_cm2=1.2567e-5,
     area_cm2=(10*1e-4)**2*3.14,
     # area_cm2=4e-6,
     Irange1=1e-3,
-    Irange2=1e-4,
+    Irange2=1e-4,  # CH2 current measurement range, A (not compliance)
 )
 SEGARB_OPTIONS = {
     "ENABLE_CONNECTION_COMP": False,
@@ -56,7 +55,7 @@ SEGARB_OPTIONS = {
     "ENABLE_LLEC": False,
 }
 
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\11-06-2026\03D2\L40um1\FE\freqency")
+SAVE_DIR = Path("data/fe_cap/PUND_Squr")
 PREVIEW_ONLY = False
 
 
@@ -230,47 +229,18 @@ def save_pund_workbook(
     return Path(output_path)
 
 
-# Acquire both channels through an existing query connection; adjust fixed current ranges and retry as needed.
-# Update this run's parameters and persist accepted Irange1/Irange2 defaults; a retry reapplies the waveform.
 def acquire_with_auto_range(query, *, channels=None, parameters=None, segarb_options=None):
-    """Acquire PUND data using the shared automatic fixed-range helper."""
+    """Acquire square PUND with auto-ranging; accepted ranges are written back to params in this file."""
     parameters = params if parameters is None else parameters
     channels = tuple(channels) if channels is not None else (CH1, CH2)
-    ch1, ch2 = channels
     segarb_options = remap_channel_options(SEGARB_OPTIONS, (CH1, CH2), channels, segarb_options)
-
-    # Execute once at fixed ranges, read both channels and turn outputs off; empty data raises an error.
-    def acquire_once(ranges):
-        current_ranges = {ch1: ranges["Irange1"], ch2: ranges["Irange2"]}
-        execute_segARB_test(
-            query,
-            [ch1, ch2],
-            make_pund_seq_configs(channels=channels, parameters=parameters),
-            current_ranges=current_ranges,
-            options=segarb_options,
-        )
-        df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
-        power_off_outputs(query, (ch1, ch2))
-        if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-            raise ValueError("PUND returned empty channel data during range check.")
-        return df_ch1, df_ch2
-
-    result, final_ranges, _assessments = acquire_with_auto_current_range(
-        acquire_once,
-        {
-            "Irange1": parameters["Irange1"],
-            "Irange2": parameters["Irange2"],
-        },
-        {
-            "Irange1": lambda data: data[0][f"Current {ch1}"].to_numpy(),
-            "Irange2": lambda data: data[1][f"Current {ch2}"].to_numpy(),
-        },
-        labels={"Irange1": "I1", "Irange2": "I2"},
-        test_name="PUND",
+    frames, final_ranges = acquire_two_channels_with_auto_range(
+        query, make_pund_seq_configs(channels=channels, parameters=parameters),
+        channels=channels, ranges=parameters, segarb_options=segarb_options, test_name="PUND",
     )
     remember_current_ranges(params, final_ranges, __file__)
     parameters.update(final_ranges)
-    return result
+    return frames
 
 
 # Subtract matching P/U and N/D currents by acquisition segment and integrate square-PUND results.
@@ -440,7 +410,6 @@ def run_test(
         fig_i2.tight_layout()
         fig_i2.savefig(f"{fname_base}_loop_i2diff.png", dpi=300)
         plt.close(fig_i2)
-
 
 
         fig_iv, ax_iv = plt.subplots(figsize=(7, 5))

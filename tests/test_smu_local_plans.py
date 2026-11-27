@@ -19,7 +19,7 @@ def session(fake):
 class LocalSMUPlanTests(unittest.TestCase):
     def test_local_segment_builders_preserve_paths_and_reject_huge_allocations(self):
         for name in ("2terminal.segmented_voltage_sweep", "2terminal.segmented_voltage_sweep_Memristor",
-                     "3terminal.output", "3terminal.transfer"):
+                     "3terminal.fet_sweep"):
             module = importlib.import_module("measurements.smu." + name)
             for path, step in (([0, 1, -1, 0], .3), ([0, 0, -1, 0], [.1, .2, .5])):
                 with self.subTest(module=name, path=path):

@@ -2,17 +2,18 @@
 # Copyright (c) 2026 ssme / Haoran Yu.
 
 # Start here: one continuous execution of a FORC family; edit PARAMS, REVERSAL_*, INST, channels and SAVE_DIR.
-# Flow: build_combined_forc_layout -> one execution/readout -> split reversal curves -> analyze and save.
+# Flow: build_combined_forc_layout -> one execution/readout -> save raw workbook.
 # The file entry point handles PREVIEW_ONLY; main and run_forc_test both acquire data.
 
 """Run the complete ferroelectric FORC family in one PMU execution.
 
 Unlike ``FORC.py``, this entry initializes and enables the PMU only once. The
-waveform ramps from zero to positive saturation, executes every
-``+Vmax -> Vr -> +Vmax`` reversal pair continuously, then returns to zero.
+waveform ramps from zero to starting saturation, executes every
+``Vbase -> Vr -> Vbase`` reversal pair continuously, then returns to zero.
 """
 
 from pathlib import Path
+import json
 import sys
 
 import matplotlib.pyplot as plt
@@ -29,7 +30,7 @@ for path in (SRC_ROOT, REPO_ROOT):
         sys.path.insert(0, str(path))
 
 from measurements.pmu.programmed import FORC as separate_forc
-from keithley4200.output import measurement_name, reserve_output_stem
+from keithley4200.output import reserve_output_stem
 from keithley4200.pmu.data_processing import read_both_channels
 from keithley4200.pmu.pmu_tests import (
     KXCI_DEFAULT_SAMPLE_RATE,
@@ -39,38 +40,43 @@ from keithley4200.pmu.pmu_tests import (
     power_off_outputs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.pmu.forc_distribution import validate_density_parameters, forc_base_voltage
 
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 
 PARAMS = dict(
-    Vmax=5.0,
-    offset=0.0,
-    # Time for a complete -Vmax -> +Vmax sweep. Every reversal ramp uses the
+    film_thickness_nm = None,  # Set the actual film thickness for E-Er axes; None uses V-Vr.
+    density_grid_point = 201,  # Grid points for the FORC density interpolation
+    density_smoothing_radius = 2,  # Fit up to 5 neighboring reversal curves; 1 uses up to 3.
+    Vbase = 6,  # Signed starting/return level relative to offset; not an excursion limit.
+    offset = 0.0,  # DC offset added to the whole waveform, V
+    # Time for a complete span of 2*abs(Vbase). Every reversal ramp uses the
     # corresponding fraction, keeping dV/dt constant.
-    full_sweep_time=5e-4,
-    saturation_hold=5e-4,
-    offset_ramp_time=1e-4,
-    Irange1=1e-4,
-    Irange2=1e-4,
-    area_cm2=(20 * 1e-4) ** 2 * np.pi,
+    full_sweep_time = 2.5e-4,
+    saturation_hold = 0,  # Zero omits the saturation hold before each reversal.
+    offset_ramp_time = 1e-4,  # Ramp time from 0 V to offset, s
+    Irange1 = 1e-5,  # CH1 current measurement range, A (not compliance)
+    Irange2 = 1e-5,  # CH2 current measurement range, A (not compliance)
+    area_cm2 = (20 * 1e-4) ** 2 * np.pi,  # Electrode area, cm², for current/polarization density
 )
 
-REVERSAL_START = 4.0
-REVERSAL_STOP = -4.0
-REVERSAL_COUNT = 10
+# Vr values relative to offset; START/STOP are included, COUNT is the number of curves.
+REVERSAL_START = 5.8
+REVERSAL_STOP = -6
+REVERSAL_COUNT = 60
 REVERSAL_VOLTAGES = np.linspace(REVERSAL_START, REVERSAL_STOP, REVERSAL_COUNT)
 
 SEGARB_OPTIONS = dict(
     ENABLE_CONNECTION_COMP=False,
     ENABLE_LOAD_CONFIG=True,
-    LOAD_RESISTANCE=1e3,
+    LOAD_RESISTANCE=1e6,
     ENABLE_LLEC=False,
 )
 
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\FORC")
-PREVIEW_ONLY = True
+SAVE_DIR = Path("data/programmed/FORC_1excute")
+PREVIEW_ONLY = False
 
 
 # Calculate branch duration from reversal voltage to keep the same voltage ramp rate across curves.
@@ -86,14 +92,14 @@ def build_combined_forc_layout(
     reversal_voltages=REVERSAL_VOLTAGES,
 ):
     """Build and validate one sequence containing the complete FORC family."""
-    separate_forc._validate_params(params)
+    separate_forc._validate_params(params, allow_zero_saturation_hold=True)
     reversal_voltages = separate_forc._validated_reversal_voltages(
         params,
         reversal_voltages,
     )
-    vmax = float(params["Vmax"])
+    vbase = forc_base_voltage(params)
     offset = float(params["offset"])
-    positive_saturation = offset + vmax
+    saturation_voltage = offset + vbase
     saturation_hold = float(params["saturation_hold"])
     offset_ramp_time = float(params["offset_ramp_time"])
     preset_time = 0.5 * float(params["full_sweep_time"])
@@ -116,22 +122,25 @@ def build_combined_forc_layout(
                     **metadata,
                     "segment_index": len(durations) - 1,
                     "duration": float(duration),
+                    "start_time_s": float(sum(durations[:-1])),
+                    "stop_time_s": float(sum(durations)),
                 }
             )
 
     if not np.isclose(offset, 0.0, atol=1e-15):
         add_segment(0.0, offset, offset_ramp_time, 0)
-    add_segment(offset, positive_saturation, preset_time, 0)
+    add_segment(offset, saturation_voltage, preset_time, 0)
 
     for curve_index, reversal_voltage in enumerate(reversal_voltages):
         reversal_level = offset + float(reversal_voltage)
         branch_time = _branch_time(params, reversal_voltage)
 
-        # Returning to +Vmax from the previous curve already sets the voltage;
+        # Returning to signed Vbase from the previous curve already sets the voltage;
         # this hold supplies the same saturation dwell before every reversal.
-        add_segment(positive_saturation, positive_saturation, saturation_hold, 0)
+        if saturation_hold > 0:
+            add_segment(saturation_voltage, saturation_voltage, saturation_hold, 0)
         add_segment(
-            positive_saturation,
+            saturation_voltage,
             reversal_level,
             branch_time,
             2,
@@ -143,7 +152,7 @@ def build_combined_forc_layout(
         )
         add_segment(
             reversal_level,
-            positive_saturation,
+            saturation_voltage,
             branch_time,
             2,
             {
@@ -153,7 +162,7 @@ def build_combined_forc_layout(
             },
         )
 
-    add_segment(positive_saturation, offset, preset_time, 0)
+    add_segment(saturation_voltage, offset, preset_time, 0)
     if not np.isclose(offset, 0.0, atol=1e-15):
         add_segment(offset, 0.0, offset_ramp_time, 0)
 
@@ -274,7 +283,7 @@ def preview_forc_waveforms(
         if marker is not None:
             axis.text(
                 next_time * 1e3,
-                float(params["offset"]) + float(params["Vmax"]) + 0.15,
+                float(params["offset"]) + forc_base_voltage(params) + 0.15,
                 f"Vr={marker['reversal_voltage']:g}",
                 rotation=90,
                 ha="center",
@@ -307,167 +316,7 @@ def preview_forc_waveforms(
     return output_path
 
 
-# Allocate sample counts from a shared sampling rate and window durations to split continuous FORC data.
-def _allocate_measured_segment_counts(point_count, measured_segments):
-    """Allocate returned points using the common sample rate and window times."""
-    if point_count < 3 * len(measured_segments):
-        raise ValueError(
-            "Combined FORC returned too few points for all measured segments."
-        )
-    weights = np.asarray(
-        [item["duration"] for item in measured_segments],
-        dtype=float,
-    )
-    ideal = point_count * weights / weights.sum()
-    counts = np.floor(ideal).astype(int)
-    remainder = point_count - int(counts.sum())
-    fractional_order = np.argsort(-(ideal - counts), kind="stable")
-    counts[fractional_order[:remainder]] += 1
-    if np.any(counts < 3):
-        raise ValueError("At least one FORC branch contains fewer than three points.")
-    return counts.tolist()
-
-
-# Integrate one extracted descending/return branch for its reversal-voltage analysis.
-def _analyze_curve_segments(
-    descending_ch1,
-    return_ch1,
-    descending_ch2,
-    return_ch2,
-    metadata,
-    *,
-    params,
-    ch1,
-    ch2,
-):
-    """Integrate one exactly split descending/return pair."""
-    frames = (descending_ch1, return_ch1, descending_ch2, return_ch2)
-    if any(frame is None or frame.empty for frame in frames):
-        raise ValueError("FORC branch returned empty data.")
-    descending_count = min(len(descending_ch1), len(descending_ch2))
-    return_count = min(len(return_ch1), len(return_ch2))
-    duration = float(metadata[0]["duration"])
-
-    voltage = np.concatenate(
-        (
-            descending_ch1[f"Voltage {ch1}"].to_numpy()[:descending_count]
-            - descending_ch2[f"Voltage {ch2}"].to_numpy()[:descending_count],
-            return_ch1[f"Voltage {ch1}"].to_numpy()[:return_count]
-            - return_ch2[f"Voltage {ch2}"].to_numpy()[:return_count],
-        )
-    )
-    current_i1 = np.concatenate(
-        (
-            descending_ch1[f"Current {ch1}"].to_numpy()[:descending_count],
-            return_ch1[f"Current {ch1}"].to_numpy()[:return_count],
-        )
-    )
-    current_i2 = -np.concatenate(
-        (
-            descending_ch2[f"Current {ch2}"].to_numpy()[:descending_count],
-            return_ch2[f"Current {ch2}"].to_numpy()[:return_count],
-        )
-    )
-    raw_time = np.concatenate(
-        (
-            descending_ch1[f"Timestamp {ch1}"].to_numpy()[:descending_count],
-            return_ch1[f"Timestamp {ch1}"].to_numpy()[:return_count],
-        )
-    )
-    local_time = np.concatenate(
-        (
-            np.linspace(0.0, duration, descending_count),
-            duration + np.linspace(0.0, duration, return_count),
-        )
-    )
-    charge_i1 = separate_forc._cumulative_trapezoid(current_i1, local_time)
-    charge_i2 = separate_forc._cumulative_trapezoid(current_i2, local_time)
-    area_cm2 = float(params["area_cm2"])
-    curve_index = int(metadata[0]["curve_index"])
-    reversal_voltage = float(metadata[0]["reversal_voltage"])
-
-    return pd.DataFrame(
-        {
-            "CurveIndex": curve_index,
-            "ReversalVoltage": reversal_voltage,
-            "Branch": ["Descending"] * descending_count
-            + ["Return"] * return_count,
-            "LocalTime": local_time,
-            "RawTimestamp": raw_time,
-            "Voltage": voltage,
-            "CurrentI1": current_i1,
-            "CurrentI2": current_i2,
-            "ChargeI1": charge_i1,
-            "ChargeI2": charge_i2,
-            "PolarizationRelativeI1": charge_i1 / area_cm2 * 1e6,
-            "PolarizationRelativeI2": charge_i2 / area_cm2 * 1e6,
-        }
-    )
-
-
-# Split the continuous acquisition buffer into FORC curves using the waveform layout, then analyze them.
-def split_combined_forc_data(
-    df_ch1,
-    df_ch2,
-    measured_segments,
-    *,
-    params=PARAMS,
-    ch1=CH1,
-    ch2=CH2,
-):
-    """Split the single PMU buffer back into its 80 reversal curves."""
-    if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-        raise ValueError("Combined FORC returned empty channel data.")
-    if len(df_ch1) != len(df_ch2):
-        raise ValueError(
-            f"FORC channel lengths differ: CH{ch1}={len(df_ch1)}, "
-            f"CH{ch2}={len(df_ch2)}."
-        )
-
-    counts = _allocate_measured_segment_counts(len(df_ch1), measured_segments)
-    ch1_segments = []
-    ch2_segments = []
-    cursor = 0
-    for count, metadata in zip(counts, measured_segments):
-        segment_ch1 = df_ch1.iloc[cursor : cursor + count].copy()
-        segment_ch2 = df_ch2.iloc[cursor : cursor + count].copy()
-        for frame in (segment_ch1, segment_ch2):
-            frame.insert(0, "Branch", metadata["branch"])
-            frame.insert(0, "ReversalVoltage", metadata["reversal_voltage"])
-            frame.insert(0, "CurveIndex", metadata["curve_index"])
-        ch1_segments.append(segment_ch1)
-        ch2_segments.append(segment_ch2)
-        cursor += count
-
-    raw_ch1_frames = []
-    raw_ch2_frames = []
-    forc_frames = []
-    for curve_index in range(len(measured_segments) // 2):
-        first = 2 * curve_index
-        metadata = measured_segments[first : first + 2]
-        raw_ch1_frames.append(
-            pd.concat(ch1_segments[first : first + 2], ignore_index=True)
-        )
-        raw_ch2_frames.append(
-            pd.concat(ch2_segments[first : first + 2], ignore_index=True)
-        )
-        forc_frames.append(
-            _analyze_curve_segments(
-                ch1_segments[first],
-                ch1_segments[first + 1],
-                ch2_segments[first],
-                ch2_segments[first + 1],
-                metadata,
-                params=params,
-                ch1=ch1,
-                ch2=ch2,
-            )
-        )
-    return raw_ch1_frames, raw_ch2_frames, forc_frames
-
-
-# Execute the full FORC family once through the existing connection; split, analyze and save the returned data.
-# Return split results and output information; params and reversal_voltages specify this run.
+# Execute the FORC family once and save unmodified channel data with run settings.
 def run_forc_test(
     query,
     *,
@@ -478,7 +327,7 @@ def run_forc_test(
     save_dir=SAVE_DIR,
     segarb_options=SEGARB_OPTIONS,
 ):
-    """Execute, read, split, and save the complete FORC family once."""
+    """Acquire and save raw data; run FORC_1excute_data.py separately for analysis."""
     reversal_voltages = separate_forc._validated_reversal_voltages(
         params,
         reversal_voltages,
@@ -514,42 +363,32 @@ def run_forc_test(
     finally:
         power_off_outputs(query, (ch1, ch2))
 
-    raw_ch1_frames, raw_ch2_frames, forc_frames = split_combined_forc_data(
-        df_ch1,
-        df_ch2,
-        layout["measured_segments"],
-        params=params,
-        ch1=ch1,
-        ch2=ch2,
-    )
-    forc_data = pd.concat(forc_frames, ignore_index=True)
-    save_dir = Path(save_dir)
-    output_stem = reserve_output_stem(save_dir, measurement_name("FORCsingle", params["Vmax"]))
-    workbook_path = Path(f"{output_stem}.xlsx")
-    separate_forc.save_forc_workbook(
-        workbook_path,
-        raw_ch1_frames,
-        raw_ch2_frames,
-        forc_frames,
-        params=params,
-        reversal_voltages=reversal_voltages,
-        segarb_options=segarb_options,
-    )
-    polarization_path, current_path = separate_forc.save_forc_plots(
-        forc_data,
-        output_stem,
-    )
-    print(f"Saved single-execution FORC workbook: {workbook_path.resolve()}")
-    return {
-        "data": forc_data,
-        "workbook_path": workbook_path,
-        "polarization_path": polarization_path,
-        "current_path": current_path,
-        "completed_curves": len(forc_frames),
-        "segment_count": layout["segment_count"],
-        "automatic_sample_rate": layout["automatic_sample_rate"],
-        "estimated_samples": layout["estimated_samples"],
-    }
+    output_stem = reserve_output_stem(Path(save_dir), separate_forc.forc_output_name("FORCsingle", params, reversal_voltages))
+    raw_path = Path(f"{output_stem}.xlsx")
+    save_raw_acquisition(raw_path, df_ch1, df_ch2, params=params,
+                         reversal_voltages=reversal_voltages, segarb_options=segarb_options,
+                         channels=(ch1, ch2), layout=layout)
+    print(f"Raw FORC data saved: {raw_path.resolve()}")
+    return {"raw_workbook_path": raw_path, "workbook_path": raw_path, "status": "raw_saved"}
+
+
+def save_raw_acquisition(path, first, second, *, params, reversal_voltages,
+                         segarb_options, channels, layout):
+    """Save unmodified channel buffers and all inputs needed for offline analysis."""
+    configuration = dict(params=dict(params), reversal_voltages=list(map(float, reversal_voltages)),
+                         segarb_options=dict(segarb_options), channels=list(channels),
+                         layout={key: layout[key] for key in (
+                             "segment_count", "automatic_sample_rate", "estimated_samples")})
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        separate_forc.set_workbook_author(writer.book)
+        for name, frame in (("Raw_CH1", first), ("Raw_CH2", second)):
+            (frame if frame is not None else pd.DataFrame()).to_excel(writer, sheet_name=name, index=False)
+        separate_forc.build_params_table(params, reversal_voltages, segarb_options).to_excel(
+            writer, sheet_name="Parameters", index=False)
+        pd.DataFrame(layout["measured_segments"]).to_excel(writer, sheet_name="MeasuredSegments", index=False)
+        pd.DataFrame({"configuration_json": [json.dumps(configuration)]}).to_excel(
+            writer, sheet_name="RunConfig", index=False)
+    return Path(path)
 
 
 # Create a PMU session and acquire via run_forc_test; the file entry point selects preview or measurement.

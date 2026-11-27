@@ -48,7 +48,7 @@ DM2 is list display, DM1 is graph display; this choice is independent of VL. PRE
 
 ### FET output and transfer
 
-[output.py](output.py) and [transfer.py](transfer.py) use the same point helpers and direct commands as the example, adding a loop over fixed biases and family saving. They are complete experiment recipes rather than imports of the generic example.
+[fet_sweep.py](fet_sweep.py) uses the same point helpers and direct commands as the example, adding a loop over fixed biases and family saving. Set MODE at the top; each mode keeps its own turning points and fixed biases in SWEEP_SETTINGS. It is a complete experiment recipe rather than an import of the generic example.
 
 - MODE="output": sweep Vds for each fixed Vgs.
 - MODE="transfer": sweep Vgs for each fixed Vds.
@@ -106,7 +106,7 @@ DM2 是列表显示，DM1 是图形显示，与 VL 扫描方式独立。PREVIEW_
 
 ### FET output 与 transfer
 
-[output.py](output.py)、[transfer.py](transfer.py) 和 example 使用相同的取点函数及直接命令，再增加固定偏置循环和曲线族保存。它们是完整实验配方，不是导入 generic example 来执行。
+[fet_sweep.py](fet_sweep.py) 和 example 使用相同的取点函数及直接命令，再增加固定偏置循环和曲线族保存。在文件顶部设 MODE 选择模式；两种模式各自的转折点和固定偏压写在 SWEEP_SETTINGS 里。它是完整实验配方，不是导入 generic example 来执行。
 
 - MODE="output"：各固定 Vgs 下扫描 Vds。
 - MODE="transfer"：各固定 Vds 下扫描 Vgs。

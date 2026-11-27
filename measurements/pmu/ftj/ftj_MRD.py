@@ -62,11 +62,12 @@ from keithley4200.pmu.pmu_tests import (
     validate_segment_arb_configs,
 )
 from keithley4200.pmu.session import PMUSession
+from keithley4200.pmu.ftj_density import validate_area, with_current_density
 from keithley4200.measurement_parameters import merge_parameters, remap_channel_options
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\06-07-2026\03C6\L40um6\MRD")
+SAVE_DIR = Path("data/ftj/ftj_MRD")
 FILE_STEM = "MRD"
 
 CURRENT_RANGES = {CH1: 1e-5, CH2: 1e-5}
@@ -78,24 +79,25 @@ SEGARB_OPTIONS = {
 }
 
 params = {
+    "area_cm2": 3.141592653589793 * (15e-4 / 2)**2,  # Circular electrode, DIAMETER 15 um; area in cm^2.
     # Voltage held before/after reference, write, and read pulses.
     "base_v": 0.0,
-    "reference_v": -6.5,
-    "write_voltages": [0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5, 2, 2.2, 2.4, 2.6, 2.8, 3],
-    "read_v": -1,
-    "cycles_per_level": 1,
-    "reference_rise": 1e-6,
-    "reference_dwell": 5e-3,
-    "reference_fall": 1e-6,
-    "reference_idle": 0.5,
-    "write_rise": 1e-6,
-    "write_dwell": 1e-5,
-    "write_fall": 1e-6,
-    "write_idle": 0.5,
-    "read_rise": 1e-6,
-    "read_dwell": 5e-5,
-    "read_fall": 1e-6,
-    "read_idle": 0.5,
+    "reference_v": -6.5,  # Reference (reset) pulse voltage, V
+    "write_voltages": [0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3, 1.5, 2, 2.2, 2.4, 2.6, 2.8, 3],  # Write voltages, in order, V
+    "read_v": -1,  # Read voltage, V
+    "cycles_per_level": 1,  # Repeats per write voltage
+    "reference_rise": 1e-6,  # Reference pulse rise time, s
+    "reference_dwell": 5e-3,  # Reference pulse plateau time, s
+    "reference_fall": 1e-6,  # Reference pulse fall time, s
+    "reference_idle": 0.5,  # 0 V wait after the reference pulse, s
+    "write_rise": 1e-6,  # Write rise time, s
+    "write_dwell": 1e-5,  # Write plateau time, s
+    "write_fall": 1e-6,  # Write fall time, s
+    "write_idle": 0.5,  # 0 V wait after the write pulse, s
+    "read_rise": 1e-6,  # Read rise time, s
+    "read_dwell": 5e-5,  # Read plateau time, s
+    "read_fall": 1e-6,  # Read fall time, s
+    "read_idle": 0.5,  # 0 V wait after the read pulse, s
 }
 
 
@@ -467,7 +469,7 @@ def build_readback_table(df_ch1, df_ch2, *, channels=None, parameters=None, wave
     result_df["ReadVoltage"] = df_ch1[f"Voltage {ch1}"].values[:count]
     result_df["ReadCurrent"] = df_ch1[f"Current {ch1}"].values[:count]
     result_df["Resistance"] = result_df["ReadVoltage"] / result_df["ReadCurrent"].replace(0, pd.NA)
-    return result_df
+    return with_current_density(result_df, parameters)
 
 
 # Merge params_override and execute repeated reset/program/read sequences at each voltage level.
@@ -487,6 +489,7 @@ def run_test(
 ):
     """Run the FTJ MRD test and optionally save the readback table."""
     parameters = merge_parameters(params, params_override)
+    validate_area(parameters)
     channels = tuple(channels) if channels is not None else (CH1, CH2)
     ch1, ch2 = channels
     current_ranges = dict(current_ranges) if current_ranges is not None else dict(zip(channels, (CURRENT_RANGES[CH1], CURRENT_RANGES[CH2])))
@@ -513,6 +516,9 @@ def run_test(
 
         df_ch1, df_ch2 = read_both_channels(query, ch1, ch2)
         power_off_outputs(query, (ch1, ch2))
+
+    df_ch1 = with_current_density(df_ch1, parameters)
+    df_ch2 = with_current_density(df_ch2, parameters)
 
     result_df = build_readback_table(df_ch1, df_ch2, channels=channels, parameters=parameters, waveform=waveform)
     summary_df = build_distribution_summary(result_df)

@@ -106,17 +106,20 @@ class FeCapEntryWiringTests(unittest.TestCase):
                 options = segarb_options_literal(tree)
                 self.assertTrue(REQUIRED_OPTIONS.issubset(options))
 
+                # Either execute directly with options=, or hand segarb_options to the
+                # shared acquisition helper, which forwards them to execute_segARB_test.
                 execute_calls = [
                     node
                     for node in ast.walk(tree)
                     if isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Name)
-                    and node.func.id == "execute_segARB_test"
+                    and node.func.id in ("execute_segARB_test", "acquire_two_channels_with_auto_range")
                 ]
                 self.assertGreater(len(execute_calls), 0)
                 for call in execute_calls:
                     keywords = {keyword.arg for keyword in call.keywords}
-                    self.assertIn("options", keywords)
+                    expected = "options" if call.func.id == "execute_segARB_test" else "segarb_options"
+                    self.assertIn(expected, keywords)
 
                 if path.name == "endurance.py":
                     self.assertIn('"SEGARB_OPTIONS": segarb_options', source)

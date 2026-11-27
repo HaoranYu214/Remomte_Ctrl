@@ -36,7 +36,7 @@ from keithley4200.smu.system_mode import initialize_system_mode, shutdown_system
 
 
 # Instrument and wiring defaults: check when changing hardware or connections.
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 # All installed/mapped channels; direct means a direct connection and rpm means routing through an RPM.
 AVAILABLE_CHANNELS = (1, 2, 3, 4)
 SMU_CONNECTIONS = {
@@ -47,37 +47,39 @@ SMU_CONNECTIONS = {
 }
 
 # Run settings: output directory, active channels, offline preview, and KXCI plots.
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\14-09-2026\04A1_2700_1200_300\L20_2\IV5_endurance")
+SAVE_DIR = Path("data/2terminal/segmented_voltage_sweep")
 SWEEP_CHANNEL = 1
 BIAS_CHANNEL = 2
-PREVIEW_ONLY = True  # True previews channel voltages without connecting or saving measurement data.
+PREVIEW_ONLY = False  # True previews channel voltages without connecting or saving measurement data.
 KXCI_PLOT = False  # True plots sweep voltage and both currents in KXCI; False uses list display.
+SAVE_PLOTS = True  # Save per-run PNGs; workflows can disable these and plot combined results.
 
 # Key sweep parameters.
 
-
-DEVICE_AREA_CM2 = (20e-4) ** 2
-# DEVICE_AREA_CM2 = (15*1e-4)**2*3.14
+# DEVICE_AREA_CM2 = (20e-4) ** 2
+DEVICE_AREA_CM2 = (15*1e-4)**2*3.14
 
 # Generic device-check loop. Package/orchestration files may override these
 # globals before calling ``main()`` without duplicating the SMU implementation.
-POSITIVE_PEAK_V = 5
-NEGATIVE_PEAK_V = -5
-TURNING_POINTS = [0.0, POSITIVE_PEAK_V, 0.0, NEGATIVE_PEAK_V, 0.0]
-# TURNING_POINTS = [0.0, NEGATIVE_PEAK_V, 0.0, POSITIVE_PEAK_V, 0.0]
+V_POINT = 6
+# TURNING_POINTS = [0.0, -V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0]
+TURNING_POINTS = [0.0, V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0, -V_POINT, 0.0]
+# TURNING_POINTS = [0.0, V_POINT, 0.0, -V_POINT, 0.0,]
+# TURNING_POINTS = [0.0, V_POINT, 0.0, -V_POINT, 0.0, V_POINT, 0.0, -V_POINT, 0.0]
+# TURNING_POINTS = [0.0, V_POINT, 0.0, V_POINT, 0.0, V_POINT, 0.0, V_POINT, 0.0 , V_POINT, 0.0]
 SEGMENT_STEP = 0.1
 
 # Electrical and sampling parameters.
 PARAMS = {
-    "sweep_current_compliance": 1e-4,
-    "bias_voltage": 0.0,
-    "bias_current_compliance": 1e-4,
-    "sweep_current_range": "auto",
-    "bias_current_range": "auto",
-    "hold_time": 0.0,
-    "sweep_delay": 0.02,
+    "sweep_current_compliance": 1e-4,  # Sweep channel compliance, A
+    "bias_voltage": 0.0,  # Bias channel voltage, V
+    "bias_current_compliance": 1e-4,  # Bias channel compliance, A
+    "sweep_current_range": "1e-9",  #"auto"
+    "bias_current_range": "1e-9",   #"auto"
+    "hold_time": 0.0,  # Hold time at the start value before the sweep, s
+    "sweep_delay": 0.02,  # Delay per sweep point, s
     # IT1=Fast, IT2=Normal, IT3=Quiet.
-    "integration": "IT3",
+    "integration": "IT2",
     # None: no overall test deadline; keep polling SP until KXCI completes.
     # Long endurance runs may legitimately take hours or days. Use a positive
     # number only when an explicit wall-clock limit is wanted; "auto" remains
@@ -112,7 +114,8 @@ def preview_waveform(output_path=None, *, show=True, title=None, turning_points=
 def run_test(params_override=None, *, turning_points=None, segment_step=None,
              save_dir=None, file_stem="IV", inst=None, device_area_cm2=None,
              sweep_channel=None, bias_channel=None, available_channels=None,
-             smu_connections=None, names=None, kxci_plot=None, preview_only=None):
+             smu_connections=None, names=None, kxci_plot=None, preview_only=None,
+             save_plots=None):
     """Run one complete list sweep using explicit overrides without changing defaults."""
     parameters = dict(PARAMS)
     if params_override is not None:
@@ -148,6 +151,9 @@ def run_test(params_override=None, *, turning_points=None, segment_step=None,
     timeout = resolve_smu_timeout_s(parameters["timeout_s"], point_count=len(sweep_values),
         hold_time=parameters["hold_time"], sweep_delay=parameters["sweep_delay"], integration=parameters["integration"])
     plot_in_kxci = KXCI_PLOT if kxci_plot is None else kxci_plot
+    save_figures = SAVE_PLOTS if save_plots is None else save_plots
+    if not isinstance(save_figures, bool):
+        raise ValueError("save_plots must be True or False.")
     if not isinstance(plot_in_kxci, bool):
         raise ValueError("KXCI_PLOT must be True or False.")
     plot_points = sweep_values
@@ -239,6 +245,7 @@ def run_test(params_override=None, *, turning_points=None, segment_step=None,
         "SWEEP_CHANNEL": sweep_channel,
         "BIAS_CHANNEL": bias_channel,
         "KXCI_PLOT": plot_in_kxci,
+        "SAVE_PLOTS": save_figures,
         "AVAILABLE_CHANNELS": available_channels,
         "SMU_CONNECTIONS": smu_connections,
         "TURNING_POINTS": turning_points,
@@ -253,22 +260,25 @@ def run_test(params_override=None, *, turning_points=None, segment_step=None,
         saved_parameters,
         plot_data=plot_data,
     )
-    try:
-        jv_path, log_path = save_current_density_plots(
-            plot_data,
-            output_path,
-            voltage_column="V1",
-            current_density_column="J1_A_per_cm2",
-        )
-        print(f"Saved J-V plot: {jv_path.resolve()}")
-        print(f"Saved log(abs(J)) plot: {log_path.resolve()}")
-    except Exception as exc:
-        print(f"Warning: failed to save current-density plots: {exc}")
+    jv_path = log_path = None
+    if save_figures:
+        try:
+            jv_path, log_path = save_current_density_plots(
+                plot_data,
+                output_path,
+                voltage_column="V1",
+                current_density_column="J1_A_per_cm2",
+                turning_points=turning_points,
+            )
+            print(f"Saved J-V plot: {jv_path.resolve()}")
+            print(f"Saved log(abs(J)) plot: {log_path.resolve()}")
+        except Exception as exc:
+            print(f"Warning: failed to save current-density plots: {exc}")
     print(f"Saved segmented SMU sweep: {output_path.resolve()}")
     return {
         "output_path": output_path,
-        "jv_plot_path": jv_path if "jv_path" in locals() else None,
-        "log_plot_path": log_path if "log_path" in locals() else None,
+        "jv_plot_path": jv_path,
+        "log_plot_path": log_path,
         "point_count": len(sweep_values),
     }
 

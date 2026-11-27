@@ -35,7 +35,7 @@ from keithley4200.smu.system_mode import initialize_system_mode, shutdown_system
 
 
 # Instrument and wiring defaults: check when changing hardware or connections.
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 # All installed/mapped channels; direct means a direct connection and rpm means routing through an RPM.
 AVAILABLE_CHANNELS = (1, 2, 3, 4)
 SMU_CONNECTIONS = {
@@ -46,7 +46,7 @@ SMU_CONNECTIONS = {
 }
 
 # Run settings: output directory, active channels, offline preview, and KXCI plots.
-SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\10-09-2026\04A1_2700_1200_300\R10_1\IV")
+SAVE_DIR = Path("data/2terminal/segmented_voltage_sweep_Memristor")
 SWEEP_CHANNEL = 1
 BIAS_CHANNEL = 2
 PREVIEW_ONLY = True  # True previews channel voltages without connecting or saving measurement data.
@@ -70,13 +70,13 @@ SEGMENT_STEP = 0.1
 
 # Electrical and sampling parameters.
 PARAMS = {
-    "sweep_current_compliance": 1e-3,
-    "bias_voltage": 0.0,
-    "bias_current_compliance": 1e-3,
-    "sweep_current_range": "auto",
-    "bias_current_range": "auto",
-    "hold_time": 0.0,
-    "sweep_delay": 0.02,
+    "sweep_current_compliance": 1e-3,  # Sweep channel compliance, A
+    "bias_voltage": 0.0,  # Bias channel voltage, V
+    "bias_current_compliance": 1e-3,  # Bias channel compliance, A
+    "sweep_current_range": "auto",  # Sweep channel current range: "auto" or a fixed value, A
+    "bias_current_range": "auto",  # Bias channel current range: "auto" or a fixed value, A
+    "hold_time": 0.0,  # Hold time at the start value before the sweep, s
+    "sweep_delay": 0.02,  # Delay per sweep point, s
     # IT1=Fast, IT2=Normal, IT3=Quiet.
     "integration": "IT2",
     # None: no overall test deadline; keep polling SP until KXCI completes.
@@ -222,6 +222,7 @@ def main():
             output_path,
             voltage_column=NAMES["sweep_voltage"],
             current_density_column=NAMES["sweep_current_density"],
+            turning_points=TURNING_POINTS,
         )
         print(f"Saved J-V plot: {jv_path.resolve()}")
         print(f"Saved log(abs(J)) plot: {log_path.resolve()}")

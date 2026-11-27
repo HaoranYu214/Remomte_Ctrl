@@ -53,11 +53,11 @@ PREVIEW_ONLY = False
 STOP_ON_ERROR = True
 STAGE_SETTLE_TIME_S = 1.0
 
-INST = "TCPIP0::129.125.87.80::1225::SOCKET"
+INST = "TCPIP0::192.0.2.1::1225::SOCKET"  # Instrument VISA address: public placeholder, set your own before measuring
 CH1, CH2 = 1, 2
 
 # Change this one path to relocate the complete package output.
-BASE_SAVE_DIR = Path(r"C:\Users\P317151\Documents\data\25-08-2026\03B4_hZO_2700_800_100\R10_1")
+BASE_SAVE_DIR = Path("data/workflows/FEcap_package1")
 
 # Physical properties and the common baseline waveform.
 
@@ -110,14 +110,14 @@ PV2_PARAMS = {
 }
 
 PUND_PARAMS = {
-    "rise_time": PV_PUND_RISE_TIME_S,
-    "delay_time": PV_PUND_DELAY_TIME_S,
-    "offset_ramp_time": 1e-4,
-    "Vp": PV_PUND_VP,
-    "offset": PV_PUND_OFFSET_V,
-    "area_cm2": DEVICE_AREA_CM2,
-    "Irange1": 1e-5,
-    "Irange2": 1e-6,
+    "rise_time": PV_PUND_RISE_TIME_S,  # Ramp time from offset to the peak, s
+    "delay_time": PV_PUND_DELAY_TIME_S,  # Wait at offset between pulses, s
+    "offset_ramp_time": 1e-4,  # Ramp time from 0 V to offset, s
+    "Vp": PV_PUND_VP,  # Peak voltage relative to offset, V
+    "offset": PV_PUND_OFFSET_V,  # DC offset added to the whole waveform, V
+    "area_cm2": DEVICE_AREA_CM2,  # Electrode area, cm², for current/polarization density
+    "Irange1": 1e-5,  # CH1 current measurement range, A (not compliance)
+    "Irange2": 1e-6,  # CH2 current measurement range, A (not compliance)
 }
 
 # Cartesian PV2/PUND map. It starts from PV2_PARAMS/PUND_PARAMS and overrides
@@ -197,7 +197,7 @@ SEGMENTED_IV = {
 def load_test_modules():
     """Import existing tests lazily; importing this package never opens VISA."""
     return {
-        "pair": importlib.import_module("measurements.workflows.pv_and_pund"),
+        "pair": importlib.import_module("measurements.pmu.fe_cap.pv_and_pund"),
         "map": importlib.import_module("measurements.workflows.pv2_pund_map"),
         "iv": importlib.import_module("measurements.smu.2terminal.segmented_voltage_sweep"),
     }

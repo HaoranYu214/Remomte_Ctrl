@@ -43,7 +43,7 @@ from keithley4200.output import prepare_output_dir, reserve_summary_stem, save_s
 
 # Select ONE target by uncommenting its assignment. Each outer run executes
 # the target's complete plan, including its own repeat counts.
-# TARGET_MODULE_NAME = "measurements.pmu.ftj.ftj_RV2"
+# TARGET_MODULE_NAME = "measurements.pmu.ftj.ftj_RV"
 TARGET_MODULE_NAME = "measurements.pmu.ftj.ftj_Identical_V1"
 # TARGET_MODULE_NAME = "measurements.pmu.ftj.ftj_Identical_V2"
 
@@ -62,7 +62,7 @@ TARGET_CURRENT_RANGES = None
 TARGET_SEGARB_OPTIONS = None
 
 SAVE_DIR = Path(
-    r"C:\Users\P317151\Documents\data\14-09-2026\04A1_2700_1200_300\L30_2\FTJ\endurance6V"
+    "data/ftj/ftj_endurance"
 )
 # Number of complete target runs, not individual write-pulse pairs.
 LOOP_COUNT = 1000

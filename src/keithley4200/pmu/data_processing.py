@@ -47,7 +47,7 @@ def read_channel_data(Q, ch, block=2048, debug=False, pulse_iv=None):
     if count == 0:
         return None
     if debug:
-        print(f"🔍 [DEBUG] CH{ch} 数据点数: {count}")
+        print(f"[DEBUG] CH{ch} point count: {count}")
     
     if pulse_iv is not None:
         if len(pulse_iv) != 2:
@@ -65,11 +65,11 @@ def read_channel_data(Q, ch, block=2048, debug=False, pulse_iv=None):
         
         # Show the first raw response block when debugging.
         if debug and start == 0:
-            print(f"🔍 [DEBUG] CH{ch} 原始响应长度: {len(resp)}")
-            print(f"🔍 [DEBUG] CH{ch} 前500字符:\n{resp[:500]}")
+            print(f"[DEBUG] CH{ch} raw response length: {len(resp)}")
+            print(f"[DEBUG] CH{ch} first 500 characters:\n{resp[:500]}")
             # Inspect the first record before numeric conversion.
             first_row = resp.split(";")[0] if ";" in resp else resp
-            print(f"🔍 [DEBUG] CH{ch} 第一个数据点原始: '{first_row}'")
+            print(f"[DEBUG] CH{ch} first raw data point: '{first_row}'")
         
         rows = [seg.split(",") for seg in resp.split(";") if seg.strip()]
         if not rows:
@@ -96,12 +96,15 @@ def read_channel_data(Q, ch, block=2048, debug=False, pulse_iv=None):
     ]
     result[numeric_columns] = result[numeric_columns].astype(float)
     result = result.reset_index(drop=True)
+    # Observe the COUNT already read above; no extra instrument commands.
+    # Waveform callers can reject a missing/short DATA:GET block after saving it.
+    result.attrs["expected_points"] = count
     if pulse_iv is not None:
         result.attrs["pulse_iv_acquire_high"] = pulse_iv[0]
         result.attrs["pulse_iv_acquire_low"] = pulse_iv[1]
     
     if debug:
-        print(f"🔍 [DEBUG] CH{ch} 解析后前3行:\n{result.head(3).to_string()}")
+        print(f"[DEBUG] CH{ch} first 3 parsed rows:\n{result.head(3).to_string()}")
     
     return result
 
@@ -189,93 +192,6 @@ def calculate_polarization(current_data, time_data, area_cm2):
     return polarization
 
 
-def analyze_pund_diff(df_ch1, df_ch2, params):
-    """
-    Analyze the legacy endurance PUND layout: 22 equally sampled segments.
-
-    Returns df_total, pund_diff, and meta. Do not use this index-based helper
-    for arbitrary segment lengths or selectively unmeasured segments. The
-    standalone PUND entries own their separate waveform-specific analysis.
-    """
-    if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-        raise ValueError("PUND原始数据为空")
-
-    def _detect_ch(df, kind='Voltage'):
-        for c in df.columns:
-            if c.startswith(f'{kind} '):
-                try:
-                    return int(c.split(' ')[1])
-                except:
-                    continue
-        raise ValueError(f"无法在列中识别通道号: {list(df.columns)}")
-
-    ch1 = _detect_ch(df_ch1, 'Voltage')
-    ch2 = _detect_ch(df_ch2, 'Voltage')
-
-    v_total = df_ch1[f'Voltage {ch1}'].values - df_ch2[f'Voltage {ch2}'].values
-    i_total = -df_ch2[f'Current {ch2}'].values
-    t_total = df_ch1[f'Timestamp {ch1}'].values
-    df_total = pd.DataFrame({'Time': t_total, 'Voltage': v_total, 'Current': i_total})
-    
-    total_points = len(i_total)
-    seg_points = total_points // 22
-    if seg_points == 0:
-        raise ValueError("PUND数据点数不足，无法按22段进行差分")
-
-    pund_pairs = [(6, 10, 'P'), (8, 12, 'U'), (14, 18, 'N'), (16, 20, 'D')]
-    v_collect, i_collect, labels = [], [], []
-    
-    for seg_a, seg_b, label in pund_pairs:
-        a0, a1 = seg_a * seg_points, (seg_a + 1) * seg_points
-        b0, b1 = seg_b * seg_points, (seg_b + 1) * seg_points
-        v_seg = v_total[a0:a1]
-        i_diff = i_total[a0:a1] - i_total[b0:b1]
-        if len(v_seg) == 0 or len(i_diff) == 0:
-            continue
-        v_collect.append(v_seg)
-        i_collect.append(i_diff)
-        labels.extend([label] * len(v_seg))
-    
-    if not v_collect:
-        raise ValueError("PUND差分阶段提取失败")
-    
-    v_all = np.concatenate(v_collect)
-    i_all = np.concatenate(i_collect)
-    dt_est = (t_total[-1] - t_total[0]) / max(len(i_all)-1, 1)
-    time_local = np.arange(len(i_all)) * dt_est
-    P = calculate_polarization(i_all, time_local, params.get('area_cm2', 1.0))
-    
-    diff_df = pd.DataFrame({
-        'Time': time_local, 'Voltage': v_all, 'DiffCurrent': i_all,
-        'Polarization': P, 'Segment': labels
-    })
-    return {'df_total': df_total, 'pund_diff': diff_df, 
-            'meta': {'points_per_segment': seg_points, 'pairs': pund_pairs}}
-
-
-def analyze_nis_switch(df_ch1, df_ch2, params):
-    """
-    Return NLS channel frames and MeasureSquare metadata without processing.
-
-    The measurement entry owns waveform-specific analysis. The legacy
-    function name is retained for existing callers.
-    """
-    if df_ch1 is None or df_ch2 is None or df_ch1.empty or df_ch2.empty:
-        raise ValueError("NIS Switch 原始数据为空")
-
-    measure_square = params.get('MeasureSquare', True)
-    
-    return {
-        'df_ch1': df_ch1,
-        'df_ch2': df_ch2,
-        'meta': {
-            'measure_square': measure_square,
-            'points_ch1': len(df_ch1),
-            'points_ch2': len(df_ch2)
-        }
-    }
-
-
 # === Saving ===
 
 def save_channels_separate_excel(dfs: dict, path, *, parameters=None):
@@ -283,7 +199,7 @@ def save_channels_separate_excel(dfs: dict, path, *, parameters=None):
 
     Returns a success flag; callers must check it if saving is required."""
     if not dfs or all(df is None or df.empty for df in dfs.values()):
-        print(f"⚠️ 无数据，跳过保存：{path}")
+        print(f"No data, not saved: {path}")
         return False
     
     try:
@@ -297,7 +213,7 @@ def save_channels_separate_excel(dfs: dict, path, *, parameters=None):
                 if df is not None and not df.empty:
                     sheet_name = f"Channel_{ch}"
                     df.to_excel(writer, sheet_name=sheet_name, index=False)
-                    print(f"✅ 已保存 CH{ch} 到 {sheet_name}: {df.shape}")
+                    print(f"Saved CH{ch} to {sheet_name}: {df.shape}")
                     saved_sheets += 1
             
             # Save the caller's parameter snapshot; numeric codes must be interpreted by parameter name.
@@ -306,13 +222,13 @@ def save_channels_separate_excel(dfs: dict, path, *, parameters=None):
                 [{"name": key, "value": repr(value)} for key, value in metadata.items()]
             ).to_excel(writer, sheet_name="Parameters", index=False)
             if saved_sheets > 0:
-                print(f"✅ Excel文件已保存：{path} (共{saved_sheets}个sheet)")
+                print(f"Excel file saved: {path} ({saved_sheets} sheets)")
                 return True
             else:
-                print(f"⚠️ 没有有效数据保存到：{path}")
+                print(f"No valid data to save: {path}")
                 return False
     except Exception as e:
-        print(f"❌ 保存Excel失败: {e}")
+        print(f"Saving Excel failed: {e}")
         return False
 
 
@@ -321,7 +237,7 @@ def save_csv(df, path, sep=None, for_excel=True):
 
     Returns False on empty input or a save error; does not raise save errors."""
     if df is None or df.empty:
-        print(f"⚠️ 无数据，跳过保存：{path}")
+        print(f"No data, not saved: {path}")
         return False
 
     if sep is None:
@@ -332,28 +248,28 @@ def save_csv(df, path, sep=None, for_excel=True):
         sep = ';' if decimal_point == ',' else ','
 
     encoding = 'utf-8-sig' if for_excel else 'utf-8'
-    print(f"📊 保存数据: 形状 {df.shape}, 列数 {len(df.columns)}, 分隔符='{sep}'")
+    print(f"Saving data: shape {df.shape}, {len(df.columns)} columns, separator='{sep}'")
 
     try:
         df.to_csv(path, index=False, sep=sep, encoding=encoding,
                   float_format='%.6e', na_rep='NaN', quoting=csv.QUOTE_MINIMAL)
-        print(f"✅ 已保存：{path}")
+        print(f"Saved: {path}")
         
         test_df = pd.read_csv(path, nrows=1, sep=sep)
         if len(test_df.columns) == len(df.columns):
-            print(f"✅ 验证成功: {len(df.columns)} 列正确保存")
+            print(f"Check passed: {len(df.columns)} columns saved correctly")
         else:
-            print(f"⚠️ 列数不匹配: 原始 {len(df.columns)}, 读取 {len(test_df.columns)}")
+            print(f"Column count mismatch: written {len(df.columns)}, read back {len(test_df.columns)}")
         return True
     except Exception as e:
-        print(f"❌ 保存失败: {e}")
+        print(f"Saving failed: {e}")
         return False
 
 
 def save_excel(df, path):
     """Save one DataFrame to Excel; return False on empty input or a save error."""
     if df is None or df.empty:
-        print(f"⚠️ 无数据，跳过保存：{path}")
+        print(f"No data, not saved: {path}")
         return False
     try:
         if not path.lower().endswith(".xlsx"):
@@ -361,27 +277,11 @@ def save_excel(df, path):
         with pd.ExcelWriter(path, engine="openpyxl") as writer:
             set_workbook_author(writer.book)
             df.to_excel(writer, index=False)
-        print(f"✅ 已保存 Excel：{path}")
+        print(f"Excel saved: {path}")
         return True
     except Exception as e:
-        print(f"❌ 保存失败: {e}")
+        print(f"Saving failed: {e}")
         return False
-
-
-def print_data_summary(df):
-    """Print a summary of available channel data."""
-    if df is not None and not df.empty:
-        print("\n📊 数据摘要：")
-        print("  形状   :", df.shape)
-        print("  列名   :", list(df.columns))
-        for ch in (1, 2):
-            for col in (f"Voltage {ch}", f"Current {ch}", f"Resistance {ch}"):
-                if col in df.columns:
-                    s = df[col].dropna()
-                    if not s.empty:
-                        print(f"  {col}: min={s.min():.3e}, max={s.max():.3e}")
-    else:
-        print("⚠️ 无有效数据")
 
 
 # === Synthetic data ===

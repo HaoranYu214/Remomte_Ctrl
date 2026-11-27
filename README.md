@@ -30,7 +30,7 @@ Public examples use TCPIP0::192.0.2.1::1225::SOCKET and relative data/<experimen
 | [measurements/workflows](measurements/workflows/README.md) | Ordered tests, parameter maps and batch settings |
 | [src/keithley4200](src/keithley4200/README.md) | Shared PMU/SMU mechanisms and output utilities |
 | [tests](tests/README.md) | Hardware-free regression tests; retained in Git |
-| [reference](reference/README.md) | Manuals and original vendor examples |
+| reference/ | Manuals and original vendor examples (local only, not in the repository) |
 
 Only src/keithley4200 is installed as a package. Experiment entries bootstrap the source path when run directly; workflows also need the measurements directory from the checkout.
 
@@ -86,7 +86,7 @@ python measurements/smu/2terminal/example.py
 | [measurements/workflows](measurements/workflows/README.md) | 顺序测试、参数扫描及批量配置 |
 | [src/keithley4200](src/keithley4200/README.md) | PMU/SMU 公共机制与输出工具 |
 | [tests](tests/README.md) | 不连接硬件的回归测试，保留在 Git 中 |
-| [reference](reference/README.md) | 手册和原始官方示例 |
+| reference/ | 手册和原始官方示例（只在本地，不在仓库中） |
 
 安装范围只有 src/keithley4200。实验入口直接运行时会加入源码路径；工作流还需要源码仓库中的 measurements 目录。
 
